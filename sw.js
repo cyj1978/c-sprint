@@ -1,6 +1,6 @@
 /* C Sprint · Service Worker
    策略：页面导航 network-first（断网回退缓存）；静态资源 stale-while-revalidate。 */
-const VERSION = 'c-sprint-v1.5.0';
+const VERSION = 'c-sprint-v1.6.0';
 const SHELL = [
   './',
   './index.html',

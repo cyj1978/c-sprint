@@ -28,7 +28,7 @@ import orig_bank  # noqa: E402
 import topics_a  # noqa: E402
 import topics_b  # noqa: E402
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 UPDATED = "2026-12-27"
 # 2026-12-27 用户确认取消 20 万字硬上限：保留统计，不再拦截构建
 MAX_CHARS = None
