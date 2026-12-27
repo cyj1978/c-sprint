@@ -1,0 +1,118 @@
+{
+  "version": "1.5.0",
+  "updated": "2026-12-27",
+  "stats": {
+    "topics": 50,
+    "methodTopics": 3,
+    "newCore": 94,
+    "newExtra": 10,
+    "newTotal": 104,
+    "orig": 30,
+    "alg": 20,
+    "notes": 15,
+    "totalQuestions": 154,
+    "bodyChars": 171136,
+    "hanChars": 50915,
+    "budget": null,
+    "breakdown": {
+      "topics": 45843,
+      "new": 14258,
+      "orig": 7158,
+      "alg": 11923,
+      "notes": 88954,
+      "static": 3000
+    }
+  },
+  "notes": [
+    {
+      "id": "plan",
+      "title": "总纲与目标：期末、蓝桥杯与真正的 C 语言功底",
+      "chars": 4676,
+      "han": 3133
+    },
+    {
+      "id": "ch1",
+      "title": "第 1 章　程序设计和 C 语言",
+      "chars": 2531,
+      "han": 1220
+    },
+    {
+      "id": "ch2",
+      "title": "第2章　算法",
+      "chars": 4254,
+      "han": 3031
+    },
+    {
+      "id": "ch3",
+      "title": "第3章　顺序结构程序设计",
+      "chars": 6503,
+      "han": 2351
+    },
+    {
+      "id": "ch4",
+      "title": "第4章　选择结构程序设计",
+      "chars": 4230,
+      "han": 1760
+    },
+    {
+      "id": "ch5",
+      "title": "第5章　循环结构程序设计",
+      "chars": 4982,
+      "han": 1674
+    },
+    {
+      "id": "ch6",
+      "title": "第6章　数组",
+      "chars": 5981,
+      "han": 2155
+    },
+    {
+      "id": "ch7",
+      "title": "第7章　函数",
+      "chars": 6062,
+      "han": 2580
+    },
+    {
+      "id": "ch8",
+      "title": "第8章　指针（8.1～8.2）",
+      "chars": 5553,
+      "han": 1645
+    },
+    {
+      "id": "contest",
+      "title": "蓝桥专项：从 C 语法到竞赛得分",
+      "chars": 7790,
+      "han": 3434
+    },
+    {
+      "id": "stdlib",
+      "title": "C 标准库速查：头文件、函数签名与坑",
+      "chars": 6116,
+      "han": 1553
+    },
+    {
+      "id": "embedded",
+      "title": "嵌入式 C 实战：volatile、寄存器、环形缓冲与状态机",
+      "chars": 6419,
+      "han": 2632
+    },
+    {
+      "id": "quick",
+      "title": "考前速查：进考场前 30 分钟看这一页",
+      "chars": 4557,
+      "han": 2305
+    },
+    {
+      "id": "ext",
+      "title": "扩展地图：8.3 以后、第9～12章与现代 C",
+      "chars": 14697,
+      "han": 6023
+    },
+    {
+      "id": "sources",
+      "title": "来源与校订说明",
+      "chars": 4603,
+      "han": 2098
+    }
+  ]
+}
