@@ -2,7 +2,7 @@
 
 手机优先的 C 语言刷题站：围绕**期末第 1～8.2 章**、**蓝桥杯 C/C++ 赛道**、**真正精通 C / 进实验室**三条线组织。纯静态、无外部依赖，支持 PWA 离线与单文件离线版。
 
-> 当前状态：**本地构建与回归完成，尚未推送 GitHub、尚未发布 Pages**。用户目前在 iPhone 上、暂时没有电脑，先继续本地优化；等有电脑/确认后再按 `AGENTS.md` 的 OAuth 设备流程发布（正式发布后 iPhone Safari 可“添加到主屏幕”）。
+> 当前状态：**已上线 GitHub Pages：https://cyj1978.github.io/c-sprint/**（仓库 `cyj1978/c-sprint`，v1.6.0，2026-12-27）。iPhone 用 Safari 打开后点“分享 → 添加到主屏幕”。真编译首次需联网下载约 23MB 工具链；离线可切 JSCPP。Pages API `builds/latest=built`，线上标题已通过 microlink 验证；本机无 IPv6，Pages 直连仍受限。
 
 ## 1. 内容规模
 
@@ -13,14 +13,14 @@
 | 算法题库（首批） | **20 题**：10 个模块 × 2 题（模拟枚举、排序双指针、前缀和差分、二分、贪心、搜索、DP、并查集、图论最短路、数论快速幂）；原创仿真题，含题意/样例/思路/复杂度/C17 参考代码/易错点；题库页附蓝桥云课/Dotcpp/洛谷真题外链 |
 | 精讲卡 | 50 张：47 个章节考点 + 3 张方法卡（读程序六步法、编程题模板、考场检查清单） |
 | 复习资料 | 15 份：总纲、第 1～8 章讲义、蓝桥专项（含国赛算法地图）、C 标准库速查、嵌入式 C 实战、考前速查、扩展地图、来源与校订 |
-| 正文字符 | **171,136**（去空白后的可见正文，含代码/标点；**已取消 20 万字硬上限，仅统计**） |
-| 汉字数 | 50,915 |
+| 正文字符 | **171,245**（去空白后的可见正文，含代码/标点；**已取消 20 万字硬上限，仅统计**） |
+| 汉字数 | 50,924 |
 | 主要题型 | 单选、填空、读程序、改错、程序填空、编程、算法编程/读程序、自评简答 |
 | 代码演练场 | 双引擎：**真编译 Clang 21**（C89/C99/C11/C17/C23 可切换，首次下载约 23MB）+ 离线极速 **JSCPP 2.0.9**；**报错诊所**（中文解释 + 行号定位 + 改法）；7 个示例；4 秒运行超时 |
 | 专业适配 | 阶段总表 S0～S6 + 集成电路/嵌入式方向能力分级 L1～L4；《嵌入式 C 实战》含寄存器位操作、`volatile`、结构体/端序、环形缓冲、状态机、嵌入式蓝桥考点 |
 | 基础概念诊断 | **16 题**（8 章 × 2 题，全单选，约 6 分钟）；不显示答案、不污染刷题进度；报告含总分、8 章“掌握/模糊/薄弱”、弱项建议、16 题逐题解析、精讲/讲义直达；首页与“我的”回显上次结果 |
 
-字符统计由 `tools/build_data.py` 输出（2026-12-27 用户确认取消 20 万字硬上限，`MAX_CHARS=None`，仅统计）；明细写入 `assets/build-stats.json`。当前口径：精讲 45,843 + 新题 14,258 + 原卷 7,158 + **算法题 11,923** + 讲义 88,954 + 首页/演练场/静态正文估算 3,000 = **171,136**。全站题量 **154 题**（新题 104 + 原卷 30 + 算法 20）。
+字符统计由 `tools/build_data.py` 输出（2026-12-27 用户确认取消 20 万字硬上限，`MAX_CHARS=None`，仅统计）；明细写入 `assets/build-stats.json`。当前口径：精讲 45,843 + 新题 14,258 + 原卷 7,158 + **算法题 11,923** + 讲义 89,063 + 首页/演练场/静态正文估算 3,000 = **171,245**。全站题量 **154 题**（新题 104 + 原卷 30 + 算法 20）。
 
 ## 2. 功能
 
@@ -148,10 +148,10 @@ node server.mjs            # http://localhost:8789/
 - **代码演练场边界**：真编译引擎 Clang 21 为真实编译器，但仍受浏览器运行时限制：单文件、无文件系统/网络/线程、`stdin` 需预先给全、无交互式输入；首次需联网下载约 23MB 工具链（jsDelivr），离线单文件不能用真编译。JSCPP 只是离线兜底的教学子集，不支持/不保证 `struct`、`long long`、位运算、复杂标准库、`scanf("%d",&a[i])` 等；`(void)` 形参仅做兼容转换；UB 结果不可信。正式作业/比赛仍建议本机 Dev-C++ / gcc / 蓝桥环境；见 `assets/vendor/JSCPP.LICENSE.txt`、`assets/vendor/clang/clang-in-browser.LICENSE.txt`。
 - 可回退：改动前的旧 C 资料备份在 `D:\Tools\backup\C语言复习_20261227_before_v2`；旧资料未改动；本项目独立目录，可整体删除或回退。学习进度可在“我的”页一键重置，或先导出 JSON。
 
-## 8. 发布清单（待用户确认后执行，现在不做）
+## 8. 发布记录（已完成，2026-12-27）
 
-1. 复核 `README.md`、`来源与校订.md`、`data.js` 版本号（当前 1.6.0）与 `sw.js` 缓存版本（当前 `c-sprint-v1.6.0`）；演练场 vendor 不要漏传：`assets/vendor/JSCPP.es5.min.js`、`assets/vendor/clang/clang-worker.mjs`、`wasi-host.mjs` 及两个 LICENSE。真编译依赖外部 jsDelivr 的 `@yowasp/clang@21.1.4-3`（首次约 23MB），需在线上环境实测可达。
-2. 新建公开仓库 `cyj1978/c-sprint`（先 `git remote add origin`），部署子集：`index.html`、`manifest.webmanifest`、`sw.js`、`offline.html`、`assets/` 运行时文件（可去掉 `build-stats.json`）、`README.md`、`.nojekyll`。
-3. 启用 Pages（branch `main` / `/`），按 `AGENTS.md` 的 Steam++/GitHub 代理方式 `curl.exe -4 --ssl-no-revoke`、临时 `http.extraheader` token（不落盘、用完删除）。
-4. 验证：Pages API `builds/latest` 为 `built` 且 commit 一致；无全局 IPv6 时用 jsDelivr 校验 `data.js`/`sw.js` 版本、`api.microlink.io` 抓取标题/截图（注意日限流），本机回归仍以 `localhost:8789` 为准。
-5. 上线后更新 `AGENTS.md` 的 Pages 表与本文件“已部署”状态。
+- **线上地址**：https://cyj1978.github.io/c-sprint/ ；仓库：https://github.com/cyj1978/c-sprint （公开）。
+- **版本/缓存**：data.js 1.6.0，`sw.js` 缓存 `c-sprint-v1.6.0`；`.nojekyll` 已加入仓库（Pages 首次构建曾因缺它失败，补上后 `builds/latest=built`）。
+- **部署方式**：因本机 github.com 连接不稳定，使用 OAuth device flow 取临时 token 后，经 `api.github.com` 的 Git Data API 上传全仓 47 个文件并创建 commit，再开启 Pages（branch `main` / `/`）；token 与轮询/部署脚本用完已删除，不落盘、不写 remote URL。
+- **验证**：Pages API `builds/latest=built` 且 commit 与 `main` 一致；jsDelivr 按 commit 校验 `sw.js` 为 v1.6.0、`assets/build-stats.json` 为 1.6.0（alg=20、totalQuestions=154、bodyChars=171245）；`api.microlink.io` 远程抓取线上标题成功。本机 IPv4/IPv6 均无法直连 `cyj1978.github.io`，线上实际交互请在 iPhone/可访问网络回归。
+- **后续更新**：可继续用同一 REST API 脚本（临时 token）或正常 `git push`；注意 `.nojekyll` 必须保留；更新后同步提升 `build_data.py` 的 VERSION 与 `sw.js` 缓存版本。真编译依赖 jsDelivr 的 `@yowasp/clang@21.1.4-3`（首次约 23MB），需在 iPhone 线上实测可达。

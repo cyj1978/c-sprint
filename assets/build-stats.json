@@ -11,15 +11,15 @@
     "alg": 20,
     "notes": 15,
     "totalQuestions": 154,
-    "bodyChars": 171136,
-    "hanChars": 50915,
+    "bodyChars": 171245,
+    "hanChars": 50924,
     "budget": null,
     "breakdown": {
       "topics": 45843,
       "new": 14258,
       "orig": 7158,
       "alg": 11923,
-      "notes": 88954,
+      "notes": 89063,
       "static": 3000
     }
   },
@@ -111,8 +111,8 @@
     {
       "id": "sources",
       "title": "来源与校订说明",
-      "chars": 4603,
-      "han": 2098
+      "chars": 4712,
+      "han": 2107
     }
   ]
 }

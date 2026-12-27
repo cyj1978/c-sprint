@@ -1,7 +1,7 @@
 {
   "name": "C Sprint · C 语言期末 × 蓝桥杯",
   "short_name": "C Sprint",
-  "description": "C 语言期末与蓝桥杯刷题站：50 张精讲卡、104 道变式新题、原卷 30 题、13 份详细讲义，另有离线代码演练场，支持离线与 PWA。",
+  "description": "C 语言期末、蓝桥杯算法与嵌入式刷题站：154 题、50 张精讲卡、15 份讲义，真编译 Clang 21 + 报错诊所 + 基础诊断，支持离线与 PWA。",
   "lang": "zh-CN",
   "start_url": "./index.html",
   "scope": "./",
