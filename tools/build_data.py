@@ -21,6 +21,10 @@ sys.path.insert(0, SRC)
 import markdown  # noqa: E402
 
 import alg_bank  # noqa: E402
+import alg_bank_b  # noqa: E402
+import exam_bank  # noqa: E402
+import found_bank  # noqa: E402
+import lab_bank  # noqa: E402
 import bank_extra  # noqa: E402
 import bank_new_a  # noqa: E402
 import bank_new_b  # noqa: E402
@@ -28,7 +32,7 @@ import orig_bank  # noqa: E402
 import topics_a  # noqa: E402
 import topics_b  # noqa: E402
 
-VERSION = "1.6.0"
+VERSION = "2.5.0"
 UPDATED = "2026-12-27"
 # 2026-12-27 用户确认取消 20 万字硬上限：保留统计，不再拦截构建
 MAX_CHARS = None
@@ -40,6 +44,7 @@ CHAPTER_MAP = {c["id"]: c for c in CHAPTERS}
 
 NOTE_META = [
     ("plan", "总纲与目标", "总纲与目标", "路线图 · 目标分析 · 时间分配", "00_总纲与目标.md", "plan"),
+    ("bridge", "基础衔接", "基础衔接路线：从零基础到 C 熟练", "6 个台阶 · 名校/实验室准入对标 · 以题带学 · 过关标准与 8 周节奏", "基础衔接路线.md", "foundation"),
     ("ch1", "第1章", "程序设计和 C 语言", "编译链接、程序结构、标识符与书写规范", "ch1.md", "chapter"),
     ("ch2", "第2章", "算法", "特性、流程图、三种基本结构与复杂度直觉", "ch2.md", "chapter"),
     ("ch3", "第3章", "顺序结构程序设计", "数据类型、运算符、表达式与输入输出", "ch3.md", "chapter"),
@@ -58,6 +63,7 @@ NOTE_META = [
 
 NOTE_GROUPS = [
     {"id": "plan", "title": "先看路线", "desc": "这套资料怎么用、三个阶段目标与每日节奏"},
+    {"id": "foundation", "title": "基础衔接", "desc": "从零基础到 C 熟练：6 个台阶、站内/外部资料、过关标准与 8 周节奏"},
     {"id": "chapter", "title": "章节讲义（第1～8章）", "desc": "比精讲卡更完整的系统讲义，适合成块复习"},
     {"id": "contest", "title": "竞赛强化", "desc": "蓝桥杯 C/C++ 赛道：规则趋势、模板、国赛算法地图与训练计划"},
     {"id": "special", "title": "速查与专项", "desc": "C 标准库速查 + 集成电路/嵌入式 C 实战"},
@@ -210,7 +216,7 @@ def norm_question(q, bank):
     if bank == "orig":
         q["id"] = f"o-{q['no']:02d}"
         q["group"] = q.get("topic") or ""
-    if bank == "alg":
+    if bank in ("alg", "lab"):
         q["group"] = q.get("module") or ""
     if q.get("type") == "choice" and not q.get("answer"):
         q["answer"] = "答案：" + "ABCD"[q["answer_index"]] + "。"
@@ -291,9 +297,9 @@ def check_questions(new_qs, orig_qs, topic_ids):
 def check_alg(qs, modules):
     mids = [m["id"] for m in modules]
     assert len(mids) == len(set(mids)) == 10, mids
-    assert len(qs) == 20, len(qs)
+    assert len(qs) == 30, len(qs)
     ids = [q["id"] for q in qs]
-    assert len(ids) == len(set(ids)) == 20
+    assert len(ids) == len(set(ids)) == 30
     by_m = defaultdict(list)
     for q in qs:
         assert q["module"] in mids, q["id"]
@@ -310,7 +316,29 @@ def check_alg(qs, modules):
         assert q["style"] in ("编程", "读程序", "单选", "填空", "程序填空"), q["id"]
         assert 1 <= q["difficulty"] <= 3, q["id"]
     for m in mids:
-        assert len(by_m[m]) == 2, (m, len(by_m[m]))
+        assert len(by_m[m]) == 3, (m, len(by_m[m]))
+
+
+def check_lab(qs, modules):
+    mids = [m["id"] for m in modules]
+    assert len(mids) == len(set(mids)) == 12, mids
+    assert len(qs) == 43, len(qs)
+    ids = [q["id"] for q in qs]
+    assert len(ids) == len(set(ids)) == 43
+    by_m = defaultdict(list)
+    for q in qs:
+        assert q["module"] in mids, q["id"]
+        assert q.get("moduleLabel"), q["id"]
+        by_m[q["module"]].append(q)
+        for k in ("stem", "explain"):
+            assert q.get(k), f"{q['id']} missing {k}"
+        if q["module"] == "exam" and q["type"] == "choice":
+            assert len(q.get("options") or []) in (2, 4) and 0 <= q["answer_index"] < len(q["options"]), q["id"]
+        else:
+            assert q["type"] == "self" and q.get("answer"), q["id"]
+        assert q["style"] in ("编程", "改错", "读程序", "程序填空", "判断", "单选"), q["id"]
+        assert 1 <= q["difficulty"] <= 3, q["id"]
+    assert [len(by_m[m]) for m in mids] == [3, 2, 3, 2, 2, 4, 2, 3, 2, 2, 2, 16], [len(by_m[m]) for m in mids]
 
 
 def han_count(s):
@@ -324,10 +352,13 @@ def main():
     orig_raw = orig_bank.QUESTIONS
     new_qs = [norm_question(q, "new") for q in new_raw]
     orig_qs = [norm_question(q, "orig") for q in orig_raw]
-    alg_qs = [norm_question(q, "alg") for q in alg_bank.QUESTIONS]
+    alg_qs = [norm_question(q, "alg") for q in alg_bank.QUESTIONS + alg_bank_b.QUESTIONS_B]
+    lab_qs = [norm_question(q, "lab") for q in found_bank.FOUND_QUESTIONS + lab_bank.QUESTIONS + exam_bank.QUESTIONS]
+    lab_modules = found_bank.FOUND_MODULES + lab_bank.LAB_MODULES + [exam_bank.MODULE]
     topic_ids = {t["id"] for t in topics_src}
     check_questions(new_qs, orig_qs, topic_ids)
     check_alg(alg_qs, alg_bank.ALG_MODULES)
+    check_lab(lab_qs, lab_modules)
 
     # 关联题目
     by_group = defaultdict(list)
@@ -344,7 +375,7 @@ def main():
         q["topicCard"] = q["topic"] if q["topic"] in topic_ids else ""
         q["relatedNew"] = by_group.get(q["topic"], [])
         q["sibling"] = ""
-    for q in alg_qs:
+    for q in alg_qs + lab_qs:
         q["sibling"] = ""
         q["topicCard"] = ""
         q["relatedNew"] = []
@@ -379,7 +410,7 @@ def main():
         })
 
     # 正文字符统计：只计用户可见正文（不含 HTML/JS/CSS 与界面标签）
-    stat = {"topics": 0, "new": 0, "orig": 0, "alg": 0, "notes": 0}
+    stat = {"topics": 0, "new": 0, "orig": 0, "alg": 0, "lab": 0, "notes": 0}
     for t in topics:
         parts = [t["title"], t["one"], text_of(t["explainHtml"]), t["code"]]
         parts += t["pitfalls"] + t["exams"]
@@ -396,6 +427,10 @@ def main():
         parts = [text_of(q["stemHtml"]), text_of(q["answerHtml"]), text_of(q["explainHtml"]), text_of(q.get("pitfallHtml", ""))]
         parts += [text_of(o) for o in q.get("optionsHtml", [])]
         stat["alg"] += len(re.sub(r"\s+", "", "\n".join(parts)))
+    for q in lab_qs:
+        parts = [text_of(q["stemHtml"]), text_of(q["answerHtml"]), text_of(q["explainHtml"]), text_of(q.get("pitfallHtml", ""))]
+        parts += [text_of(o) for o in q.get("optionsHtml", [])]
+        stat["lab"] += len(re.sub(r"\s+", "", "\n".join(parts)))
     for n in notes:
         stat["notes"] += len(re.sub(r"\s+", "", n["plain"]))
     # 站内首页/演练场示例/界面说明等静态正文估算为 3000 字
@@ -422,8 +457,9 @@ def main():
                 "newTotal": len(new_qs),
                 "orig": len(orig_qs),
                 "alg": len(alg_qs),
+                "lab": len(lab_qs),
                 "notes": len(notes),
-                "totalQuestions": len(new_qs) + len(orig_qs) + len(alg_qs),
+                "totalQuestions": len(new_qs) + len(orig_qs) + len(alg_qs) + len(lab_qs),
                 "bodyChars": total,
                 "hanChars": han_count(all_plain),
                 "budget": MAX_CHARS,
@@ -436,6 +472,8 @@ def main():
         "origQuestions": orig_qs,
         "algQuestions": alg_qs,
         "algModules": alg_bank.ALG_MODULES,
+        "labQuestions": lab_qs,
+        "labModules": lab_modules,
         "notes": notes,
         "noteGroups": NOTE_GROUPS,
     }
@@ -457,7 +495,7 @@ def main():
     print("    正文合计", total, "(无硬上限) 汉字", data["meta"]["stats"]["hanChars"])
     for k, v in stat.items():
         print(f"    {k:8s} {v}")
-    print("    新题", len(new_qs), "原卷", len(orig_qs), "算法题", len(alg_qs), "精讲", len(topics), "讲义", len(notes))
+    print("    新题", len(new_qs), "原卷", len(orig_qs), "算法题", len(alg_qs), "实验室题", len(lab_qs), "精讲", len(topics), "讲义", len(notes))
     print("    讲义明细", " ".join(f"{n['id']}:{n['chars']}" for n in notes))
 
 

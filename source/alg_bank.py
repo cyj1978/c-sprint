@@ -479,7 +479,7 @@ int main(void)
 
 样例输出：
 ```text
-2
+1
 ```""", r"""#include <stdio.h>
 
 #define MAXN 1005
@@ -673,7 +673,7 @@ int main(void)
 
 样例输出：
 ```text
-6
+8
 ```""", r"""#include <stdio.h>
 #define INF 4000000000000000000LL
 static long long g[105][105], dist[105];

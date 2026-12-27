@@ -19,7 +19,9 @@
   const ORIG_QS = DATA.origQuestions || [];
   const ALG_QS = DATA.algQuestions || [];
   const ALG_MODULES = DATA.algModules || [];
-  const ALL_QS = NEW_QS.concat(ORIG_QS, ALG_QS);
+  const LAB_QS = DATA.labQuestions || [];
+  const LAB_MODULES = DATA.labModules || [];
+  const ALL_QS = NEW_QS.concat(ORIG_QS, ALG_QS, LAB_QS);
   const TOPICS = DATA.topics || [];
   const NOTES = DATA.notes || [];
   const CHAPTERS = DATA.chapters || [];
@@ -36,6 +38,15 @@
     'n-7-2-a', 'n-7-3-a', 'n-8-1-a', 'n-8-4-a'
   ];
   const DIAG_QS = DIAG_IDS.map(id => QMAP.get(id)).filter(Boolean);
+  /* 名校课程/实验室准入必做清单（31 题）：基础、指针、结构体、矩阵、Debug、核心算法 */
+  const MUST_IDS = [
+    'n-1-1-a', 'n-3-3-a', 'n-4-1-a', 'n-4-4-a', 'n-5-2-a', 'n-6-1-a', 'n-6-4-a',
+    'n-7-2-a', 'n-7-5-a', 'n-8-4-a', 'n-8-5-a',
+    'a-io-1', 'a-branch-2', 'a-loop-1', 'a-loop-2', 'a-func-1', 'a-ptr-1', 'a-ptr-2',
+    'a-lab-array-2', 'a-lab-struct-1', 'a-lab-struct-2', 'a-lab-matrix-1', 'a-lab-matrix-2', 'a-lab-debug-1', 'a-lab-debug-2',
+    'a-prefix-1', 'a-binary-1', 'a-search-3', 'a-dp-1', 'a-dsu-1', 'a-graph-1'
+  ];
+  const MUST_QS = MUST_IDS.map(id => QMAP.get(id)).filter(Boolean);
 
   const STORE_KEY = 'c-sprint-v1';
   const ORIG_FLAGS = { 9: '与 Q23 重复', 23: '与 Q9 重复', 20: 'A/D 均按对', 25: '自评', 28: '宽松判分', 29: '按教材 D · UB' };
@@ -60,7 +71,7 @@
 
   /* ---------------- state ---------------- */
   function defaultState() {
-    return { answered: {}, fav: [], readTopics: [], readNotes: [], daily: { date: '', attempts: 0 }, last: null, diagnose: null };
+    return { answered: {}, fav: [], readTopics: [], readNotes: [], daily: { date: '', attempts: 0 }, last: null, diagnose: null, notes: {} };
   }
   function cleanState(raw) {
     const s = defaultState();
@@ -90,6 +101,11 @@
       });
       s.diagnose = { date: String(raw.diagnose.date || ''), ts: Number(raw.diagnose.ts) || 0, answers: ans };
     }
+    if (raw.notes && typeof raw.notes === 'object') {
+      Object.keys(raw.notes).forEach(id => {
+        if (QMAP.has(id) && typeof raw.notes[id] === 'string') s.notes[id] = raw.notes[id].slice(0, 2000);
+      });
+    }
     return s;
   }
   function loadState() {
@@ -107,16 +123,20 @@
   }
 
   const filters = {
-    new: { chapter: 'all', style: 'all', status: 'all' },
-    orig: { chapter: 'all', style: 'all', status: 'all' },
-    alg: { module: 'all', style: 'all', status: 'all' }
+    new: { chapter: 'all', style: 'all', status: 'all', q: '' },
+    orig: { chapter: 'all', style: 'all', status: 'all', q: '' },
+    alg: { module: 'all', style: 'all', status: 'all', q: '' },
+    lab: { module: 'all', style: 'all', status: 'all', q: '' }
   };
   const ui = {
     selected: {}, revealed: {}, topicQuery: '', topicChapter: 'all',
     currentRoute: null, modalOk: null, lastFocus: null,
-    lab: { example: 'hello', code: '', input: '', last: null, elapsed: 0, running: false, loaded: false, engine: null, live: '', phase: '', standard: 'c17' },
-    dx: { phase: 'intro', index: 0, answers: {} }
+    lab: { example: 'hello', code: '', input: '', last: null, elapsed: 0, running: false, loaded: false, engine: null, live: '', phase: '', standard: 'c17', custom: false },
+    dx: { phase: 'intro', index: 0, answers: {}, timed: false, deadline: 0 },
+    paper: { phase: 'config', config: { scope: 'core', choice: 10, fill: 5, minutes: 30 }, ids: [], answers: {}, deadline: 0, startedAt: 0, result: null }
   };
+  let dxTimerId = 0;
+  let paperTimerId = 0;
   let navCount = 0;
   let firstRender = true;
   let toastTimer = 0;
@@ -173,7 +193,7 @@
     const path = (qi >= 0 ? raw.slice(0, qi) : raw).replace(/\/+$/, '');
     const parts = path.split('/').filter(Boolean).map(p => decodeURIComponent(p));
     if (!parts.length) return { name: 'home' };
-    if (parts[0] === 'bank') return { name: 'bank', tab: ['new', 'orig', 'alg'].includes(parts[1]) ? parts[1] : 'new' };
+    if (parts[0] === 'bank') return { name: 'bank', tab: ['new', 'orig', 'alg', 'lab'].includes(parts[1]) ? parts[1] : 'new' };
     if (parts[0] === 'q') return { name: 'q', id: parts.slice(1).join('/') };
     if (parts[0] === 'topics') return { name: 'topics' };
     if (parts[0] === 'topic') return { name: 'topic', id: parts.slice(1).join('/') };
@@ -182,6 +202,9 @@
     if (parts[0] === 'me') return { name: 'me' };
     if (parts[0] === 'lab') return { name: 'lab' };
     if (parts[0] === 'diagnose') return { name: 'diagnose' };
+    if (parts[0] === 'review') return { name: 'review' };
+    if (parts[0] === 'must') return { name: 'must' };
+    if (parts[0] === 'paper') return { name: 'paper' };
     return { name: 'unknown' };
   }
 
@@ -226,8 +249,36 @@
   function firstUnanswered() {
     return ORIG_QS.find(q => !state.answered[q.id]) || NEW_QS.find(q => !state.answered[q.id]) || null;
   }
+  function dueQuestions() {
+    const now = Date.now();
+    return ALL_QS.filter(q => {
+      const rec = state.answered[q.id];
+      if (!rec) return false;
+      const days = rec.result === 'wrong' ? 1 : 7;
+      return now - (rec.ts || 0) >= days * 86400000;
+    }).sort((a, b) => (state.answered[a.id].ts || 0) - (state.answered[b.id].ts || 0));
+  }
+  function mergeStates(cur, incoming) {
+    const out = cleanState(cur);
+    const b = cleanState(incoming);
+    Object.keys(b.answered).forEach(id => {
+      const x = b.answered[id], y = out.answered[id];
+      if (!y || (x.ts || 0) >= (y.ts || 0)) out.answered[id] = x;
+    });
+    out.fav = Array.from(new Set(out.fav.concat(b.fav)));
+    out.readTopics = Array.from(new Set(out.readTopics.concat(b.readTopics)));
+    out.readNotes = Array.from(new Set(out.readNotes.concat(b.readNotes)));
+    Object.keys(b.notes || {}).forEach(id => {
+      if (!out.notes[id] || (b.notes[id] || '').length > (out.notes[id] || '').length) out.notes[id] = b.notes[id];
+    });
+    if (b.diagnose && (!out.diagnose || (b.diagnose.ts || 0) > (out.diagnose.ts || 0))) out.diagnose = b.diagnose;
+    if (b.daily.date > out.daily.date) out.daily = b.daily;
+    else if (b.daily.date === out.daily.date) out.daily.attempts = Math.max(out.daily.attempts, b.daily.attempts);
+    if (!out.last && b.last) out.last = b.last;
+    return out;
+  }
   function nextQuestion(q) {
-    const list = q.bank === 'orig' ? ORIG_QS : (q.bank === 'alg' ? ALG_QS : NEW_QS);
+    const list = q.bank === 'orig' ? ORIG_QS : (q.bank === 'alg' ? ALG_QS : (q.bank === 'lab' ? LAB_QS : NEW_QS));
     const i = list.findIndex(x => x.id === q.id);
     if (i < 0 || !list.length) return null;
     return list[(i + 1) % list.length];
@@ -252,11 +303,13 @@
       const q = QMAP.get(route.id);
       if (q) {
         const isAlg = q.bank === 'alg';
-        const title = q.bank === 'orig' ? ('第 ' + q.no + ' 题 · ' + q.style) : (isAlg ? (q.moduleLabel + ' · ' + q.style) : (q.style + ' · ' + q.group));
-        const backTo = q.bank === 'orig' ? 'bank/orig' : (isAlg ? 'bank/alg' : 'bank/new');
+        const isLab = q.bank === 'lab';
+        const isMod = isAlg || isLab;
+        const title = q.bank === 'orig' ? ('第 ' + q.no + ' 题 · ' + q.style) : (isMod ? (q.moduleLabel + ' · ' + q.style) : (q.style + ' · ' + q.group));
+        const backTo = q.bank === 'orig' ? 'bank/orig' : (isAlg ? 'bank/alg' : (isLab ? 'bank/lab' : 'bank/new'));
         html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="' + backTo + '" aria-label="返回">' + I.back + '</button>' +
-          '<div class="top-title"><small>' + (q.bank === 'orig' ? '原卷 30 题' : (isAlg ? '算法题库' : '新题库')) + '</small><b>' + esc(title) + '</b></div>' +
-          '<span class="top-chip">' + esc(isAlg ? '原创仿真题' : (q.chapter === 9 ? '蓝桥进阶' : chapterLabel(q.chapter))) + '</span></div>';
+          '<div class="top-title"><small>' + (q.bank === 'orig' ? '原卷 30 题' : (isAlg ? '算法题库' : (isLab ? '基础综合' : '新题库'))) + '</small><b>' + esc(title) + '</b></div>' +
+          '<span class="top-chip">' + esc(isAlg ? '原创仿真题' : (isLab ? '原创变式' : (q.chapter === 9 ? '蓝桥进阶' : chapterLabel(q.chapter)))) + '</span></div>';
       } else html = defaultTop();
     } else if (route.name === 'topic') {
       const t = TMAP.get(route.id);
@@ -278,6 +331,19 @@
       html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="" aria-label="返回首页">' + I.back + '</button>' +
         '<div class="top-title"><small>基础概念诊断</small><b>基础诊断 · 16 题</b></div>' +
         '<span class="top-chip">不计入进度</span></div>';
+    } else if (route.name === 'review') {
+      html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="me" aria-label="返回我的">' + I.back + '</button>' +
+        '<div class="top-title"><small>间隔复习</small><b>今日复习队列</b></div>' +
+        '<span class="top-chip">' + dueQuestions().length + ' 题到期</span></div>';
+    } else if (route.name === 'must') {
+      const md = MUST_QS.filter(q => state.answered[q.id]).length;
+      html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="me" aria-label="返回我的">' + I.back + '</button>' +
+        '<div class="top-title"><small>名校课程 / 实验室准入</small><b>准入必做清单</b></div>' +
+        '<span class="top-chip">' + md + ' / ' + MUST_QS.length + '</span></div>';
+    } else if (route.name === 'paper') {
+      html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="" aria-label="返回首页">' + I.back + '</button>' +
+        '<div class="top-title"><small>组卷模拟</small><b>自己组一套卷</b></div>' +
+        '<span class="top-chip">不计入进度</span></div>';
     } else html = defaultTop();
     topbar.innerHTML = html;
   }
@@ -295,7 +361,9 @@
     if (route.name === 'q') return 'bank';
     if (route.name === 'topic') return 'topics';
     if (route.name === 'note') return 'notes';
+    if (route.name === 'review' || route.name === 'must') return 'me';
     if (['bank', 'topics', 'notes', 'me'].includes(route.name)) return route.name;
+    if (route.name === 'paper') return 'home';
     return 'home';
   }
   function renderNav(active) {
@@ -333,6 +401,9 @@
   function algBanner() {
     return '<a class="dx-entry alg-entry" href="#/bank/alg"><span class="dx-entry-ico">A</span><span class="dx-entry-text"><b>算法题库 · ' + ALG_QS.length + ' 题（首批）</b><small>蓝桥 C/C++ 方向：' + ALG_MODULES.length + ' 个模块 × 2 题，题意/思路/复杂度/C17 参考代码；原创仿真题 + 外部真题入口</small></span><span class="dx-entry-go">去刷 →</span></a>';
   }
+  function labBanner() {
+    return '<a class="dx-entry labx-entry" href="#/bank/lab"><span class="dx-entry-ico">L</span><span class="dx-entry-text"><b>基础综合 · ' + LAB_QS.length + ' 题（以题带学）</b><small>输入输出 / 分支 / 循环 / 函数递归 / 指针 / 字符串 / 数组 / 结构体 / 矩阵 / Debug，按公开基础题型改写的原创变式</small></span><span class="dx-entry-go">去刷 →</span></a>';
+  }
   function viewDxIntro() {
     const dg = state.diagnose;
     const ov = dg ? dxOverview(dg) : null;
@@ -340,7 +411,7 @@
     return '<div class="view">' +
       '<section class="page-head"><p class="eyebrow">基础诊断</p><h1>16 题，测出哪章虚</h1><p class="lead">覆盖第 1～8 章，每章 2 道基础概念题。不查资料、不看解析，不会可以跳过；做完统一给章节报告，并直达对应精讲卡与讲义。</p></section>' +
       last +
-      '<section class="panel dx-intro"><h3>诊断规则</h3><ul class="about-list"><li><b>题量：</b>16 道单选题，每章 2 题，约 6 分钟。</li><li><b>结果：</b>每章 2/2 为“掌握”，1/2 为“模糊”，0/2 为“薄弱”。</li><li><b>不计入：</b>诊断成绩单独保存，不污染刷题进度与错题本。</li><li><b>怎么用：</b>薄弱章先看精讲卡再读讲义，然后去题库做对应考点的两组变式题；过 3～7 天重新诊断一次。</li></ul><div class="dx-actions"><button class="btn primary" type="button" data-action="dx-start">开始基础诊断（16 题）</button><a class="btn ghost" href="#/bank/orig">先做原卷 30 题</a></div></section>' +
+      '<section class="panel dx-intro"><h3>诊断规则</h3><ul class="about-list"><li><b>题量：</b>16 道单选题，每章 2 题，约 6 分钟。</li><li><b>结果：</b>每章 2/2 为“掌握”，1/2 为“模糊”，0/2 为“薄弱”。</li><li><b>不计入：</b>诊断成绩单独保存，不污染刷题进度与错题本。</li><li><b>限时模式：</b>点“限时 8 分钟小测”，倒计时结束自动交卷；普通模式不限时。</li><li><b>怎么用：</b>薄弱章先看精讲卡再读讲义，然后去题库做对应考点的两组变式题；过 3～7 天重新诊断一次。</li></ul><div class="dx-actions"><button class="btn primary" type="button" data-action="dx-start">开始基础诊断（16 题）</button><button class="btn accent" type="button" data-action="dx-start-timed">限时 8 分钟小测</button><a class="btn ghost" href="#/bank/orig">先做原卷 30 题</a></div></section>' +
       '<p class="footer-note">诊断只测基础概念，不替代编程与调试训练；真编译与报错诊所请去「代码演练场」。</p>' +
     '</div>';
   }
@@ -355,6 +426,7 @@
     ).join('');
     return '<div class="view dx-view">' +
       '<section class="page-head"><p class="eyebrow">基础诊断 · 第 ' + (idx + 1) + ' / ' + DIAG_QS.length + ' 题</p><h1>先测再补</h1><p class="lead">不查资料、不看解析；不会可选“跳过”。全部做完后统一出章节报告。</p></section>' +
+      (ui.dx.timed && ui.dx.deadline ? '<div class="dx-timer" id="dx-timer" role="timer" aria-live="off">剩余 --:--</div>' : '') +
       '<div class="bar"><i style="width:' + Math.round((idx + 1) / DIAG_QS.length * 100) + '%"></i></div>' +
       '<div class="detail-meta" style="margin:12px 0 10px"><span class="pill chapter">' + esc(chapterLabel(q.chapter)) + '</span><span class="pill style">' + esc(q.style) + '</span><span class="pill">考点 ' + esc(q.group) + '</span></div>' +
       '<section class="panel q-panel"><div class="q-stem">' + (q.stemHtml || esc(q.stem || '')) + '</div></section>' +
@@ -400,16 +472,41 @@
       '<p class="footer-note">建议：薄弱章先回精讲卡 → 读对应讲义 → 做该考点 a、b 两题 → 3～7 天后重新诊断。诊断不计入刷题进度与错题本。</p>' +
     '</div>';
   }
+  function stopDxTimer() {
+    if (dxTimerId) { clearInterval(dxTimerId); dxTimerId = 0; }
+  }
+  function tickDxTimer() {
+    if (ui.dx.phase !== 'quiz' || !ui.dx.timed || !ui.dx.deadline) { stopDxTimer(); return; }
+    const remain = Math.max(0, ui.dx.deadline - Date.now());
+    const sec = Math.ceil(remain / 1000);
+    const el = document.getElementById('dx-timer');
+    if (el) el.textContent = '剩余 ' + String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+    if (remain <= 0) {
+      stopDxTimer();
+      const route = parseRoute();
+      if (route.name === 'diagnose' && ui.dx.phase === 'quiz') { toast('时间到，自动交卷'); finishDiagnose(); }
+    }
+  }
+  function startDxTimer() {
+    stopDxTimer();
+    if (ui.dx.phase !== 'quiz' || !ui.dx.timed || !ui.dx.deadline) return;
+    tickDxTimer();
+    if (ui.dx.deadline > Date.now()) dxTimerId = setInterval(tickDxTimer, 500);
+  }
   function finishDiagnose() {
     const answers = {};
     DIAG_QS.forEach(function (q) {
       const a = ui.dx.answers[q.id];
       if (typeof a === 'number' && a >= 0 && a < (q.options || []).length) answers[q.id] = a;
     });
-    state.diagnose = { date: todayStr(), ts: Date.now(), answers: answers };
+    const wasTimed = !!ui.dx.timed;
+    stopDxTimer();
+    state.diagnose = { date: todayStr(), ts: Date.now(), answers: answers, timed: wasTimed };
     saveState();
     ui.dx.phase = 'report';
     ui.dx.index = 0;
+    ui.dx.timed = false;
+    ui.dx.deadline = 0;
     render();
   }
 
@@ -432,7 +529,7 @@
         '<p class="hero-lead">期末 1～8.2 章打底，蓝桥杯 C/C++ 赛道进阶，实验室工程功底收尾。一套能刷、能读、能查、能离线带走的 C 语言手册。</p>' +
         '<div class="hero-actions">' + heroCta + '</div>' +
         '<div class="hero-metrics">' +
-          '<div><b>' + meta.stats.totalQuestions + '</b><span>道题 · 新题 ' + meta.stats.newTotal + ' + 原卷 ' + meta.stats.orig + ' + 算法 ' + meta.stats.alg + '</span></div>' +
+          '<div><b>' + meta.stats.totalQuestions + '</b><span>道题 · 新题 ' + meta.stats.newTotal + ' + 原卷 ' + meta.stats.orig + ' + 算法 ' + meta.stats.alg + ' + 基础 ' + meta.stats.lab + '</span></div>' +
           '<div><b>' + meta.stats.topics + '</b><span>张考点精讲卡</span></div>' +
           '<div><b>' + meta.stats.notes + '</b><span>份系统复习资料</span></div>' +
         '</div>' +
@@ -444,9 +541,9 @@
           '<div class="progress-num">' + pct + '<small>%</small></div></div>' +
         '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
         '<div class="progress-foot"><span>今日已练 <b>' + todayCount() + '</b> 题 · 错题 <b>' + st.wrong + '</b> · 收藏 <b>' + st.fav + '</b></span>' +
-          '<span class="link-row"><a class="pill-btn" href="' + continueHref + '">' + (st.done ? '继续刷题' : '开始摸底') + '</a><a class="pill-btn" href="#/me">错题本</a></span></div>' +
+          '<span class="link-row"><a class="pill-btn" href="' + continueHref + '">' + (st.done ? '继续刷题' : '开始摸底') + '</a><a class="pill-btn" href="#/review">今日复习 ' + dueQuestions().length + '</a><a class="pill-btn" href="#/must">准入 ' + MUST_QS.filter(q => state.answered[q.id]).length + '/' + MUST_QS.length + '</a><a class="pill-btn" href="#/me">错题本</a></span></div>' +
       '</section>' +
-      dxBanner() + algBanner() +
+      dxBanner() + algBanner() + labBanner() +
 
       '<section class="section">' +
         '<div class="section-head"><h2>三条主线，一套体系</h2><span>目标不同，底层能力相同</span></div>' +
@@ -478,6 +575,7 @@
           '<a class="quick-card" href="#/bank/new"><span class="q-ico">' + I.bolt + '</span><b>新题库 104 题</b><span>94 道同考点变式 + 10 道蓝桥进阶</span></a>' +
           '<a class="quick-card" href="#/topics"><span class="q-ico">' + I.topics + '</span><b>精讲卡 50 张</b><span>一句话理解 · 代码 · 易错 · 考法</span></a>' +
           '<a class="quick-card" href="#/notes"><span class="q-ico">' + I.lab + '</span><b>详细讲义 ' + NOTES.length + ' 份</b><span>第 1～8 章 + 蓝桥 + 标准库 + 嵌入式 + 拓展</span></a>' +
+          '<a class="quick-card paper-entry" href="#/paper"><span class="q-ico">' + I.play + '</span><b>组卷模拟 · 自己组一套卷</b><span>单选/判断/填空随机抽题 · 15～60 分钟倒计时 · 自动评分与逐题解析</span></a>' +
           '<a class="quick-card lab-entry" href="#/lab"><span class="q-ico">' + I.terminal + '</span><span class="lab-entry-text"><b>代码演练场 · Clang 真编译</b><span>真 Clang 21 编译（首次约 23MB）+ 离线极速 JSCPP；本地 Web Worker 执行，代码不上传</span></span><span class="lab-entry-go">进入 →</span></a>' +
         '</div>' +
       '</section>' +
@@ -486,7 +584,7 @@
         '<h3>怎么用，效率最高</h3>' +
         '<p><b>先做题暴露问题，再回讲义补洞，最后用同考点另一考法验证。</b>每个考点组有 a、b 两题，通常是“概念/单选”配“读程序/编程”。</p>' +
         '<ul><li>做错的题自动进错题本；答对不等于掌握，能口述规则才算。</li><li>精讲卡按“一句话理解 → 代码 → 易错点 → 常见考法”组织，零基础可直接读。</li><li>蓝桥进阶 10 题标为选做，不混入期末核心范围；8.3 以后内容只放在「复习 → 扩展地图」。</li><li>答案按标准 C 推导，原卷答案非官方；有老师标准答案时以老师为准。</li></ul>' +
-        '<p style="margin-top:10px"><a class="text-btn" href="#/note/plan">读完整总纲与阶段计划 →</a></p>' +
+        '<p style="margin-top:10px"><a class="text-btn" href="#/note/bridge">从零基础到 C 熟练：基础衔接路线 →</a><br><a class="text-btn" href="#/note/plan">读完整总纲与阶段计划 →</a></p>' +
       '</section>' +
 
       '<p class="footer-note"><b>C Sprint v' + esc(meta.version) + '</b> · 更新 ' + esc(meta.updated) + ' · 全站正文约 ' + fmt(meta.stats.bodyChars) + ' 字符（汉字 ' + fmt(meta.stats.hanChars) + '；已取消 20 万字硬上限，仅统计）。学习用资料，原卷版权归原作者；详见 <a href="#/note/sources">来源与校订说明</a>。</p>' +
@@ -494,11 +592,11 @@
   }
 
   /* ---------------- Bank ---------------- */
-  function bankQuestions(tab) { return tab === 'orig' ? ORIG_QS : (tab === 'alg' ? ALG_QS : NEW_QS); }
+  function bankQuestions(tab) { return tab === 'orig' ? ORIG_QS : (tab === 'alg' ? ALG_QS : (tab === 'lab' ? LAB_QS : NEW_QS)); }
   function filterQuestions(tab) {
     const f = filters[tab];
     return bankQuestions(tab).filter(q => {
-      if (tab === 'alg') {
+      if (tab === 'alg' || tab === 'lab') {
         if (f.module !== 'all' && q.module !== f.module) return false;
       } else if (f.chapter !== 'all' && String(q.chapter) !== f.chapter) return false;
       if (f.style !== 'all' && q.style !== f.style) return false;
@@ -506,12 +604,18 @@
       if (f.status === 'wrong' && qResult(q.id) !== 'wrong') return false;
       if (f.status === 'done' && !state.answered[q.id]) return false;
       if (f.status === 'fav' && !isFav(q.id)) return false;
+      if (f.q && f.q.trim()) {
+        const term = f.q.trim().toLowerCase();
+        const hay = [q.stem, q.answer || '', q.explain || '', q.pitfall || '', q.style || '', q.moduleLabel || '', q.group || '', q.topic || '', (q.options || []).join(' ')].join(' ').toLowerCase();
+        if (!hay.includes(term)) return false;
+      }
       return true;
     });
   }
   function styleList(tab) {
     const order = tab === 'orig' ? ['单选', '填空', '读程序', '编程']
-      : (tab === 'alg' ? ['编程', '读程序', '单选', '填空', '程序填空'] : ['单选', '读程序', '填空', '改错', '编程', '程序填空']);
+      : (tab === 'alg' ? ['编程', '读程序', '单选', '填空', '程序填空']
+      : (tab === 'lab' ? ['判断', '单选', '编程', '改错', '读程序', '程序填空'] : ['单选', '读程序', '填空', '改错', '编程', '程序填空']));
     const present = new Set(bankQuestions(tab).map(q => q.style));
     return order.filter(s => present.has(s));
   }
@@ -524,17 +628,20 @@
     const rec = state.answered[q.id];
     const cls = rec ? (rec.result === 'right' ? ' is-right' : ' is-wrong') : '';
     const isAlg = q.bank === 'alg';
-    const chapterCls = (q.chapter === 9 || isAlg) ? 'pill extra' : 'pill chapter';
-    const chapterText = isAlg ? q.moduleLabel : chapterLabel(q.chapter);
-    const flags = q.bank === 'orig' && ORIG_FLAGS[q.no] ? '<span class="pill warn">' + esc(ORIG_FLAGS[q.no]) + '</span>' : (isAlg ? '<span class="pill">仿真题 · 非原题</span>' : '');
+    const isLab = q.bank === 'lab';
+    const isModule = isAlg || isLab;
+    const chapterCls = (q.chapter === 9 || isModule) ? 'pill extra' : 'pill chapter';
+    const chapterText = isModule ? q.moduleLabel : chapterLabel(q.chapter);
+    const flags = (q.bank === 'orig' && ORIG_FLAGS[q.no] ? '<span class="pill warn">' + esc(ORIG_FLAGS[q.no]) + '</span>' : (isAlg ? '<span class="pill">仿真题 · 非原题</span>' : (isLab ? '<span class="pill">基础变式</span>' : ''))) + (MUST_IDS.includes(q.id) ? '<span class="pill gold">准入必做</span>' : '');
     const status = rec ? '<span class="status-badge ' + rec.result + '">' + (rec.result === 'right' ? '已做对' : '做错了') + '</span>' : '<span class="status-badge todo">未做</span>';
     const titlePrefix = q.bank === 'orig' ? '<b>第 ' + q.no + ' 题</b> · ' : '';
     const sibQ = q.sibling ? QMAP.get(q.sibling) : null;
     const subline = q.bank === 'orig'
       ? esc(q.score || '') + ' · 考点 ' + esc(q.topic || '')
-      : (isAlg ? '模块 ' + esc(q.moduleLabel) + ' · 原创改写，参考代码已核对' : '考点 ' + esc(q.group) + ' · 另一考法：' + (sibQ ? esc(sibQ.style) : '—'));
+      : (isAlg ? '模块 ' + esc(q.moduleLabel) + ' · 原创改写，参考代码已核对'
+      : (isLab ? '模块 ' + esc(q.moduleLabel) + ' · 基础原创变式' : '考点 ' + esc(q.group) + ' · 另一考法：' + (sibQ ? esc(sibQ.style) : '—')));
     return '<article class="qcard' + cls + '">' +
-      '<button class="qcard-hit" type="button" data-go="q/' + esc(q.id) + '" aria-label="打开' + (q.bank === 'orig' ? '原卷第 ' + q.no + ' 题' : (isAlg ? '算法题 ' + esc(q.moduleLabel) : '新题 ' + esc(q.group))) + '"></button>' +
+      '<button class="qcard-hit" type="button" data-go="q/' + esc(q.id) + '" aria-label="打开' + (q.bank === 'orig' ? '原卷第 ' + q.no + ' 题' : (isModule ? (isAlg ? '算法题 ' : '基础题 ') + esc(q.moduleLabel) : '新题 ' + esc(q.group))) + '"></button>' +
       '<div class="qcard-top"><span class="' + chapterCls + '">' + esc(chapterText) + '</span><span class="pill style">' + esc(q.style) + '</span>' + flags + diffDots(q.difficulty) + '</div>' +
       '<h3 class="q-title">' + titlePrefix + esc(preview(q, 110)) + '</h3>' +
       '<div class="qcard-bottom">' + status + '<span>' + subline + '</span></div>' +
@@ -542,8 +649,11 @@
     '</article>';
   }
   function viewBank(tab) {
-    if (!['new', 'orig', 'alg'].includes(tab)) tab = 'new';
+    if (!['new', 'orig', 'alg', 'lab'].includes(tab)) tab = 'new';
     const isAlg = tab === 'alg';
+    const isLab = tab === 'lab';
+    const isMod = isAlg || isLab;
+    const mods = isAlg ? ALG_MODULES : LAB_MODULES;
     const list = bankQuestions(tab);
     const f = filters[tab];
     const shown = filterQuestions(tab);
@@ -553,10 +663,10 @@
     const pct = list.length ? Math.round(done / list.length * 100) : 0;
 
     let firstOpts;
-    if (isAlg) {
+    if (isMod) {
       const mc = {};
       list.forEach(q => { mc[q.module] = (mc[q.module] || 0) + 1; });
-      firstOpts = ['<option value="all">全部模块（' + list.length + '）</option>'].concat(ALG_MODULES.map(m =>
+      firstOpts = ['<option value="all">全部模块（' + list.length + '）</option>'].concat(mods.map(m =>
         '<option value="' + esc(m.id) + '"' + (f.module === m.id ? ' selected' : '') + '>' + esc(m.name) + '（' + (mc[m.id] || 0) + '）</option>'));
     } else {
       const cc = chapterCounts(tab);
@@ -567,8 +677,8 @@
         firstOpts.push('<option value="' + id + '"' + (f.chapter === String(id) ? ' selected' : '') + '>' + (id === 9 ? '蓝桥进阶（选做）' : chapterLabel(id)) + '（' + cc.get(String(id)) + '）</option>');
       });
     }
-    const firstFilter = isAlg ? 'module' : 'chapter';
-    const firstLabel = isAlg ? '模块' : '章节';
+    const firstFilter = isMod ? 'module' : 'chapter';
+    const firstLabel = isMod ? '模块' : '章节';
     const styleOpts = ['<option value="all">全部题型</option>'].concat(styleList(tab).map(s =>
       '<option value="' + esc(s) + '"' + (f.style === s ? ' selected' : '') + '>' + esc(s) + '</option>'));
     const statusDefs = [['all', '全部'], ['unanswered', '未做'], ['wrong', '错题'], ['done', '已做'], ['fav', '收藏']];
@@ -590,19 +700,26 @@
     const algNote = isAlg
       ? '<section class="ext-links"><div><b>真题入口（外部平台）</b><p>本站不复制版权题面；历年真题请到官方/题库平台做，再用下方仿真题补同类模板与代码。</p></div><div class="ext-btns"><a class="btn ghost small" target="_blank" rel="noopener" href="https://www.lanqiao.cn/">蓝桥云课 ↗</a><a class="btn ghost small" target="_blank" rel="noopener" href="https://www.dotcpp.com/">Dotcpp ↗</a><a class="btn ghost small" target="_blank" rel="noopener" href="https://www.luogu.com.cn/">洛谷 ↗</a></div></section>'
       : '';
+    const labNote = isLab
+      ? '<section class="ext-links"><div><b>基础综合 · 以题带学（原创变式）</b><p>按翁恺/PTA/CS50 等公开基础题型重新命题：输入输出 → 分支 → 循环 → 函数递归 → 指针 → 数组/字符串 → 结构体/矩阵 → Debug 找错。不复制外部题面；每道题先独立写，再看参考代码自评，配合《基础衔接路线》使用。</p></div></section>'
+      : '';
 
     const cards = shown.length
       ? shown.map(questionCard).join('')
-      : '<div class="empty-state"><b>当前筛选下没有题目</b><p>换个' + (isAlg ? '模块' : '章节') + '/题型/状态，或清空筛选重新看。</p><button class="btn ghost small" type="button" data-action="clear-filters" data-tab="' + tab + '">清空筛选</button></div>';
+      : '<div class="empty-state"><b>当前筛选下没有题目</b><p>换个' + (isMod ? '模块' : '章节') + '/题型/状态，或清空筛选重新看。</p><button class="btn ghost small" type="button" data-action="clear-filters" data-tab="' + tab + '">清空筛选</button></div>';
 
     const lead = isAlg
       ? '算法题库（蓝桥 C/C++ 方向）：首批 ' + ALG_QS.length + ' 道原创仿真题，覆盖 ' + ALG_MODULES.length + ' 个模块；每题含题意、样例、思路、复杂度、C17 参考代码与易错点。题目为原创改写，不是往年原题；真题入口见下方外部平台。'
-      : '新题库按 47 个考点组组织，每组两题考法不同；蓝桥进阶 10 题只作选做拓展。原卷 30 题保留原题号与特殊标记。';
-    const progressLabel = tab === 'new' ? '新题库进度' : (tab === 'orig' ? '原卷进度' : '算法题库进度');
-    const suffix = tab === 'new' ? '（核心 94 + 蓝桥进阶 10）' : (tab === 'orig' ? '（原卷 30）' : '（原创仿真题 · 非往年原题）');
+      : (isLab
+        ? '基础综合（以题带学）：' + LAB_QS.length + ' 道原创变式，覆盖 ' + LAB_MODULES.length + ' 个模块；按翁恺/PTA/CS50 等公开基础题型重新命题，从输入输出、分支、循环、函数递归、指针，到数组/字符串、结构体、矩阵与 Debug 找错。不复制外部题面。'
+        : '新题库按 47 个考点组组织，每组两题考法不同；蓝桥进阶 10 题只作选做拓展。原卷 30 题保留原题号与特殊标记。');
+    const progressLabel = tab === 'new' ? '新题库进度' : (tab === 'orig' ? '原卷进度' : (isAlg ? '算法题库进度' : '基础综合进度'));
+    const suffix = tab === 'new' ? '（核心 94 + 蓝桥进阶 10）' : (tab === 'orig' ? '（原卷 30）' : (isAlg ? '（原创仿真题 · 非往年原题）' : '（基础原创变式 · 以题带学）'));
     const foot = isAlg
       ? '算法题建议：先独立写代码或口述思路，再看参考代码自评；参考代码可复制到「代码演练场」用 Clang 真编译运行。错题自动进入错题本；真题请走外部平台。'
-      : '提示：做错自动进入错题本；每道题做完后都能跳转到「同考点另一考法」，两题都过才算真正掌握。';
+      : (isLab
+        ? '基础综合题建议：先独立写代码再看参考代码自评；卡住时只回《基础衔接路线》/精讲卡查对应规则，不要重看长课。参考代码可复制到代码演练场或本机 Dev-C++/VS 编译运行。'
+        : '提示：做错自动进入错题本；每道题做完后都能跳转到「同考点另一考法」，两题都过才算真正掌握。');
 
     return '<div class="view bank-shell">' +
       '<section class="page-head"><p class="eyebrow">题库</p><h1>练会，而不是看懂</h1><p class="lead">' + esc(lead) + '</p></section>' +
@@ -610,24 +727,44 @@
         '<a class="seg' + (tab === 'new' ? ' active' : '') + '" href="#/bank/new"><b>新题库</b><span>' + NEW_QS.length + ' 题</span></a>' +
         '<a class="seg' + (tab === 'orig' ? ' active' : '') + '" href="#/bank/orig"><b>原卷</b><span>' + ORIG_QS.length + ' 题</span></a>' +
         '<a class="seg' + (tab === 'alg' ? ' active' : '') + '" href="#/bank/alg"><b>算法</b><span>' + ALG_QS.length + ' 题</span></a>' +
+        '<a class="seg' + (tab === 'lab' ? ' active' : '') + '" href="#/bank/lab"><b>基础</b><span>' + LAB_QS.length + ' 题</span></a>' +
       '</nav>' +
       '<section class="panel progress-panel">' +
         '<div class="progress-top"><div class="pt-main"><b>' + progressLabel + '</b><small>已做 ' + done + ' / ' + list.length + ' 题' + (done ? ' · 正确率 ' + Math.round(right / done * 100) + '%' : '') + ' · 错题 ' + wrong + '</small></div>' +
           '<div class="progress-num">' + pct + '<small>%</small></div></div>' +
         '<div class="bar' + (tab !== 'new' ? ' accent' : '') + '"><i style="width:' + pct + '%"></i></div>' +
       '</section>' +
-      origNote + algNote +
+      origNote + algNote + labNote +
       '<section class="filter-panel" aria-label="筛选题目">' +
+        '<div class="search-box" style="margin:0 0 9px">' + I.search + '<input id="bank-search" type="search" data-bank="' + tab + '" autocomplete="off" placeholder="搜题目、选项、解析、考点（如：指针、static、qsort）" value="' + esc(f.q || '') + '" aria-label="搜索题目"><button class="search-clear" id="bank-clear" type="button" data-action="clear-bank-search" data-bank="' + tab + '" aria-label="清空搜索"' + (f.q ? '' : ' hidden') + '>×</button></div>' +
         '<div class="filter-row">' +
           '<label class="field">' + firstLabel + '<select data-filter="' + firstFilter + '" data-bank="' + tab + '">' + firstOpts.join('') + '</select></label>' +
           '<label class="field">题型<select data-filter="style" data-bank="' + tab + '">' + styleOpts.join('') + '</select></label>' +
         '</div>' +
         '<div class="chip-scroll filter-status" aria-label="按状态筛选">' + chips + '</div>' +
       '</section>' +
-      '<div class="list-caption"><span>显示 <b>' + shown.length + '</b> / ' + list.length + ' 题' + suffix + '</span><span>点题卡进入作答</span></div>' +
-      '<div class="qlist">' + cards + '</div>' +
+      '<div class="list-caption"><span>显示 <b id="bank-count">' + shown.length + '</b> / ' + list.length + ' 题' + suffix + '</span><span class="link-row"><span id="bank-tip">点题卡进入作答</span><button class="pill-btn" type="button" data-action="random-question" data-tab="' + tab + '">随机一题</button></span></div>' +
+      '<div class="qlist" id="bank-list">' + cards + '</div>' +
       '<p class="footer-note">' + foot + '</p>' +
     '</div>';
+  }
+  function updateBankList(tab) {
+    const list = bankQuestions(tab);
+    const shown = filterQuestions(tab);
+    const isMod = tab === 'alg' || tab === 'lab';
+    const el = document.getElementById('bank-list');
+    if (!el) return;
+    el.innerHTML = shown.length
+      ? shown.map(questionCard).join('')
+      : '<div class="empty-state"><b>当前筛选/搜索下没有题目</b><p>换个' + (isMod ? '模块' : '章节') + '/题型/状态/关键词，或清空筛选。</p><button class="btn ghost small" type="button" data-action="clear-filters" data-tab="' + tab + '">清空筛选</button></div>';
+    const cnt = document.getElementById('bank-count');
+    if (cnt) cnt.textContent = String(shown.length);
+    const clr = document.getElementById('bank-clear');
+    const inp = document.getElementById('bank-search');
+    if (clr) clr.hidden = !(filters[tab].q || '');
+    if (inp && inp.value !== filters[tab].q) inp.value = filters[tab].q || '';
+    const tip = document.getElementById('bank-tip');
+    if (tip) tip.textContent = filters[tab].q ? '搜索：' + shown.length + ' / ' + list.length + ' 题' : '点题卡进入作答';
   }
 
   /* ---------------- Question detail ---------------- */
@@ -636,9 +773,10 @@
     if (!q) return notFoundView('题目不存在', 'bank/new');
     if (state.last !== id) { state.last = id; saveState(); }
     const rec = state.answered[id];
-    const isAlgQ = q.bank === 'alg';
-    const flags = q.bank === 'orig' && ORIG_FLAGS[q.no] ? '<span class="pill warn">' + esc(ORIG_FLAGS[q.no]) + '</span>' : (isAlgQ ? '<span class="pill">原创仿真题 · 非往年原题</span>' : '');
-    const bankPill = q.bank === 'orig' ? '<span class="pill style">原卷 · 第 ' + q.no + ' 题</span>' : (isAlgQ ? '<span class="pill extra">算法题库</span>' : '<span class="pill chapter">新题库</span>');
+    const isAlgQ = q.bank === 'alg' || q.bank === 'lab';
+    const isLabQ = q.bank === 'lab';
+    const flags = q.bank === 'orig' && ORIG_FLAGS[q.no] ? '<span class="pill warn">' + esc(ORIG_FLAGS[q.no]) + '</span>' : (isAlgQ ? '<span class="pill">' + (isLabQ ? '基础原创变式 · 以题带学' : '原创仿真题 · 非往年原题') + '</span>' : '');
+    const bankPill = q.bank === 'orig' ? '<span class="pill style">原卷 · 第 ' + q.no + ' 题</span>' : (isAlgQ ? '<span class="pill extra">' + (isLabQ ? '基础综合' : '算法题库') + '</span>' : '<span class="pill chapter">新题库</span>');
     const modulePill = isAlgQ
       ? '<span class="pill chapter">' + esc(q.moduleLabel) + '</span>'
       : '<span class="pill ' + (q.chapter === 9 ? 'extra' : 'chapter') + '">' + esc(chapterLabel(q.chapter)) + '</span>';
@@ -646,7 +784,7 @@
     const meta = '<div class="detail-meta">' +
       bankPill + modulePill +
       '<span class="pill style">' + esc(q.style) + '</span>' +
-      '<span class="pill">' + topicText + '</span>' + flags + diffDots(q.difficulty) + '</div>';
+      '<span class="pill">' + topicText + '</span>' + flags + (MUST_IDS.includes(id) ? '<span class="pill gold">准入必做</span>' : '') + diffDots(q.difficulty) + '</div>';
 
     let interactive = '';
     const revealed = !!ui.revealed[id];
@@ -678,7 +816,7 @@
     } else {
       // self
       if (!showAnswer) {
-        const askText = isAlgQ ? '这是算法题：先独立写代码或说明思路（可在纸上/代码演练场完成），再查看参考代码与解析，对照后如实自评。' : '这是主观/描述题。先在纸上或草稿里写出你的答案，再查看参考答案，对照后如实自评。';
+        const askText = isAlgQ ? (isLabQ ? '这是基础综合题：先独立写/找错' + (q.style === '改错' ? '（建议限时 15 分钟）' : '') + '，再查看参考答案与解析，对照后如实自评。' : '这是算法题：先独立写代码或说明思路（可在纸上/代码演练场完成），再查看参考代码与解析，对照后如实自评。') : '这是主观/描述题。先在纸上或草稿里写出你的答案，再查看参考答案，对照后如实自评。';
         interactive = '<div class="self-box"><p>' + askText + '</p>' +
           '<button class="btn accent" type="button" data-action="reveal">查看参考答案与解析</button></div>';
       } else if (!rec) {
@@ -720,7 +858,7 @@
     }
     if (q.topicCard && TMAP.has(q.topicCard)) related.push(linkCard('topic/' + q.topicCard, '回看精讲卡', TMAP.get(q.topicCard).title, true));
     const nextQ = nextQuestion(q);
-    if (nextQ) related.push(linkCard('q/' + nextQ.id, '下一题', nextQ.bank === 'orig' ? '原卷第 ' + nextQ.no + ' 题 · ' + nextQ.style : (nextQ.bank === 'alg' ? '算法题库 · ' + nextQ.moduleLabel + ' · ' + nextQ.style : '新题 ' + nextQ.group + ' · ' + nextQ.style), true));
+    if (nextQ) related.push(linkCard('q/' + nextQ.id, '下一题', nextQ.bank === 'orig' ? '原卷第 ' + nextQ.no + ' 题 · ' + nextQ.style : (nextQ.bank === 'alg' ? '算法题库 · ' + nextQ.moduleLabel + ' · ' + nextQ.style : (nextQ.bank === 'lab' ? '基础综合 · ' + nextQ.moduleLabel + ' · ' + nextQ.style : '新题 ' + nextQ.group + ' · ' + nextQ.style)), true));
 
     let actions = '';
     if (rec) {
@@ -729,6 +867,10 @@
       if (nextQ) actions += '<button class="btn accent small" type="button" data-go="q/' + esc(nextQ.id) + '">下一题' + I.arrow + '</button>';
     }
     actions += '<button class="btn ghost small" type="button" data-fav="' + esc(q.id) + '">' + I.star + (isFav(q.id) ? '已收藏' : '收藏') + '</button>';
+    if ((q.bank === 'alg' || q.bank === 'lab') && /```c\r?\n[\s\S]*?```/.test(q.answer || '')) {
+      actions += '<button class="btn ghost small" type="button" data-action="try-code" data-id="' + esc(q.id) + '">在演练场运行参考代码</button>';
+    }
+    const noteHtml = '<section class="panel q-note-panel"><div class="q-note-head"><h3>我的笔记</h3><span id="q-note-status">自动保存到本机</span></div><textarea id="q-note" data-qid="' + esc(q.id) + '" rows="2" maxlength="2000" placeholder="记下错因、关键规则、下次注意…（最多 2000 字）" aria-label="本题笔记">' + esc(state.notes[q.id] || '') + '</textarea></section>';
 
     return '<div class="view q-detail">' +
       meta +
@@ -737,8 +879,9 @@
       feedback +
       answerHtml +
       (actions ? '<div class="action-row">' + actions + '</div>' : '') +
+      noteHtml +
       (related.length ? '<section class="panel linked-panel"><h2>接下来</h2><div class="link-stack">' + related.join('') + '</div></section>' : '') +
-      '<p class="footer-note">' + (q.bank === 'orig' ? '原卷答案非官方，按标准 C 推导；若老师给出标准答案，以老师为准。' : (isAlgQ ? '算法题为原创仿真题，参考代码已核对；它不是往年原题，真题请到蓝桥云课/Dotcpp/洛谷等平台练习。' : '本站新题均为原创变式；同一考点组的两题考法不同，建议都完成。')) + '</p>' +
+      '<p class="footer-note">' + (q.bank === 'orig' ? '原卷答案非官方，按标准 C 推导；若老师给出标准答案，以老师为准。' : (isLabQ ? '基础综合题为原创变式，按公开基础题型改写，不复制外部题面；参考代码可在代码演练场或本机 Dev-C++/VS 编译运行，练到能独立重写。' : (isAlgQ ? '算法题为原创仿真题，参考代码已核对；它不是往年原题，真题请到蓝桥云课/Dotcpp/洛谷等平台练习。' : '本站新题均为原创变式；同一考点组的两题考法不同，建议都完成。'))) + '</p>' +
     '</div>';
   }
   function linkCard(path, title, sub, arrow) {
@@ -1121,6 +1264,7 @@ int main(void)
     return code.split('\n').length + ' 行 · ' + code.length + ' 字符';
   }
   function labHint() {
+    if (ui.lab.custom) return '参考代码已载入：按题目样例填写输入后运行';
     const ex = LAB_EXAMPLES[ui.lab.example] || LAB_EXAMPLES.hello;
     return ex.hint || '';
   }
@@ -1133,6 +1277,7 @@ int main(void)
     if (!ui.lab.engine) ui.lab.engine = defaultLabEngine();
     if (ex.requires === 'clang' && ui.lab.engine !== 'clang' && canUseClang()) ui.lab.engine = 'clang';
     ui.lab.example = id;
+    ui.lab.custom = false;
     ui.lab.code = ex.code;
     ui.lab.input = ex.input;
     ui.lab.last = null;
@@ -1265,7 +1410,7 @@ int main(void)
     }
     const canClang = canUseClang();
     const chips = labExamplesFor(engine).map(function (k) {
-      return '<button class="chip' + (ui.lab.example === k ? ' active' : '') + '" type="button" data-action="lab-example" data-example="' + k + '">' + esc(LAB_EXAMPLES[k].name) + '</button>';
+      return '<button class="chip' + (ui.lab.example === k && !ui.lab.custom ? ' active' : '') + '" type="button" data-action="lab-example" data-example="' + k + '">' + esc(LAB_EXAMPLES[k].name) + '</button>';
     }).join('');
     const engineBtns = '<div class="lab-engine" role="group" aria-label="运行引擎">' +
       '<button class="lab-engine-btn' + (engine === 'clang' ? ' active' : '') + '" type="button" data-action="lab-engine" data-engine="clang"' + (canClang ? '' : ' disabled') + '>' +
@@ -1438,6 +1583,209 @@ int main(void)
     '</div>';
   }
 
+  /* ---------------- Admission checklist ---------------- */
+  function viewMust() {
+    const done = MUST_QS.filter(q => state.answered[q.id]).length;
+    const right = MUST_QS.filter(q => qResult(q.id) === 'right').length;
+    const wrong = MUST_QS.filter(q => qResult(q.id) === 'wrong').length;
+    const pct = MUST_QS.length ? Math.round(done / MUST_QS.length * 100) : 0;
+    const list = MUST_QS.map(q => {
+      const tag = q.bank === 'orig' ? '原卷' : (q.bank === 'alg' ? '算法' : (q.bank === 'lab' ? '基础' : (q.chapter === 9 ? '进阶' : '新题')));
+      const title = q.bank === 'alg' || q.bank === 'lab' ? q.moduleLabel + ' · ' + q.style + ' · ' + preview(q, 55) : (q.bank === 'orig' ? '第 ' + q.no + ' 题 · ' + preview(q, 55) : q.group + ' · ' + q.style + ' · ' + preview(q, 55));
+      const rec = state.answered[q.id];
+      const badge = rec ? '<span class="status-badge ' + rec.result + '">' + (rec.result === 'right' ? '已做对' : '做错了') + '</span>' : '<span class="status-badge todo">未做</span>';
+      return '<div class="me-row"><button class="me-main" type="button" data-go="q/' + esc(q.id) + '"><span class="pill ' + (q.bank === 'orig' ? 'style' : 'chapter') + '">' + tag + '</span><span class="me-title">' + esc(title) + '</span>' + badge + '</button><button class="mini-btn" type="button" data-action="redo" data-id="' + esc(q.id) + '">重做</button></div>';
+    }).join('');
+    return '<div class="view">' +
+      '<section class="page-head"><p class="eyebrow">名校课程 / 实验室准入</p><h1>准入必做清单</h1><p class="lead">按 985 课程与实验室招新的共同要求挑出的 ' + MUST_QS.length + ' 道硬题：基础 IO/分支/循环/函数、指针、结构体、矩阵、Debug 与核心算法；不要求名校卷，先把这些独立做对。</p></section>' +
+      '<section class="panel progress-panel" style="margin-top:0"><div class="progress-top"><div class="pt-main"><b>清单进度：' + done + ' / ' + MUST_QS.length + ' 题</b><small>做对 ' + right + ' · 错题 ' + wrong + ' · 剩余 ' + (MUST_QS.length - done) + ' 题；与《基础衔接路线》第 9 节配套</small></div><div class="progress-num">' + pct + '<small>%</small></div></div><div class="bar"><i style="width:' + pct + '%"></i></div><div class="dx-actions"><button class="btn primary small" type="button" data-action="random-must">随机做一题</button><a class="btn ghost small" href="#/bank/lab">去基础综合</a><a class="btn ghost small" href="#/bank/alg">去算法题库</a><a class="btn ghost small" href="#/diagnose">基础诊断</a></div></section>' +
+      '<h2 class="sec-title">31 题清单 <span class="count">点题目进入 · 点重做清空记录</span></h2>' +
+      '<div class="panel" style="padding:13px"><div class="me-list">' + list + '</div></div>' +
+      '<p class="footer-note">“准入必做”同时标在题库卡片与题目详情中；做完后去“基础诊断（限时 8 分钟）”复测，并在“间隔复习”里定期回炉。</p>' +
+    '</div>';
+  }
+
+  /* ---------------- Paper builder (组卷模拟) ---------------- */
+  function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function paperPool(scope) {
+    const auto = ALL_QS.filter(q => q.type === 'choice' || q.type === 'fill');
+    if (scope === 'all') return auto;
+    if (scope === 'found') return auto.filter(q => q.bank === 'lab');
+    return auto.filter(q => (q.bank === 'new' && q.chapter !== 9) || q.bank === 'orig');
+  }
+  function stopPaperTimer() { if (paperTimerId) { clearInterval(paperTimerId); paperTimerId = 0; } }
+  function tickPaperTimer() {
+    if (!ui.paper || ui.paper.phase !== 'exam' || !ui.paper.deadline) { stopPaperTimer(); return; }
+    const remain = Math.max(0, ui.paper.deadline - Date.now());
+    const sec = Math.ceil(remain / 1000);
+    const el = document.getElementById('paper-timer');
+    if (el) el.textContent = '剩余 ' + String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+    if (remain <= 0) {
+      stopPaperTimer();
+      if (parseRoute().name === 'paper' && ui.paper.phase === 'exam') { toast('时间到，自动交卷'); finishPaper(); }
+    }
+  }
+  function startPaperTimer() {
+    stopPaperTimer();
+    if (!ui.paper || ui.paper.phase !== 'exam' || !ui.paper.deadline) return;
+    tickPaperTimer();
+    if (ui.paper.deadline > Date.now()) paperTimerId = setInterval(tickPaperTimer, 500);
+  }
+  function startPaper(cfg) {
+    const c = cfg || {
+      scope: (document.getElementById('paper-scope') || {}).value || 'core',
+      choice: Number((document.getElementById('paper-choice') || {}).value || 10),
+      fill: Number((document.getElementById('paper-fill') || {}).value || 5),
+      minutes: Number((document.getElementById('paper-time') || {}).value || 30)
+    };
+    const pool = paperPool(c.scope);
+    const cp = shuffle(pool.filter(q => q.type === 'choice'));
+    const fp = shuffle(pool.filter(q => q.type === 'fill'));
+    const nc = Math.min(Math.max(0, c.choice), cp.length);
+    const nf = Math.min(Math.max(0, c.fill), fp.length);
+    if (nc + nf === 0) { toast('当前范围没有可用的客观题，请换范围或增加题量'); return; }
+    const ids = cp.slice(0, nc).map(q => q.id).concat(fp.slice(0, nf).map(q => q.id));
+    const minutes = c.minutes || 30;
+    ui.paper = { phase: 'exam', config: { scope: c.scope, choice: nc, fill: nf, minutes: minutes }, ids: ids, answers: {}, deadline: Date.now() + minutes * 60000, startedAt: Date.now(), result: null };
+    render();
+    window.scrollTo(0, 0);
+  }
+  function paperAnsweredCount() {
+    if (!ui.paper || !ui.paper.ids) return 0;
+    let n = 0;
+    ui.paper.ids.forEach(id => {
+      const q = QMAP.get(id); const a = ui.paper.answers[id];
+      if (!q) return;
+      if (q.type === 'choice' ? typeof a === 'number' : (typeof a === 'string' && a.trim() !== '')) n++;
+    });
+    return n;
+  }
+  function updatePaperStatus() {
+    if (!ui.paper || ui.paper.phase !== 'exam') return;
+    const el = document.getElementById('paper-answered');
+    if (el) el.textContent = String(paperAnsweredCount());
+  }
+  function finishPaper() {
+    if (!ui.paper || ui.paper.phase !== 'exam') return;
+    stopPaperTimer();
+    let right = 0; const review = [];
+    ui.paper.ids.forEach(id => {
+      const q = QMAP.get(id); if (!q) return;
+      const ans = ui.paper.answers[id];
+      let ok = false, your = '未作答';
+      if (q.type === 'choice') {
+        const correct = new Set([q.answer_index].concat(q.alt_indexes || []));
+        ok = typeof ans === 'number' && correct.has(ans);
+        your = typeof ans === 'number' ? ('ABCD'[ans] + '. ' + stripHtml((q.optionsHtml || [])[ans] || '')) : '未作答';
+      } else {
+        ok = typeof ans === 'string' && (q.accepted || []).map(normFill).includes(normFill(ans));
+        your = (typeof ans === 'string' && ans.trim()) ? ans.trim() : '未作答';
+      }
+      if (ok) right++;
+      review.push({ q: q, ok: ok, your: your, ans: ans });
+    });
+    ui.paper.result = { total: review.length, right: right, pct: review.length ? Math.round(right / review.length * 100) : 0, spent: Math.max(0, Math.round((Date.now() - ui.paper.startedAt) / 1000)), review: review };
+    ui.paper.phase = 'result';
+    render();
+    window.scrollTo(0, 0);
+  }
+  function viewPaperConfig() {
+    const c = (ui.paper && ui.paper.config) || { scope: 'core', choice: 10, fill: 5, minutes: 30 };
+    const opts = (defs, cur) => defs.map(x => '<option value="' + x[0] + '"' + (String(cur) === String(x[0]) ? ' selected' : '') + '>' + x[1] + '</option>').join('');
+    return '<div class="view">' +
+      '<section class="page-head"><p class="eyebrow">组卷模拟</p><h1>自己组一套卷</h1><p class="lead">从题库的客观题（单选、判断、填空）随机抽题，按设定时长倒计时；交卷自动评分并给逐题解析。只考客观题；读程序/编程题请回题库自评。</p></section>' +
+      '<section class="panel paper-config"><h3>组卷设置</h3>' +
+      '<div class="filter-row paper-config-row">' +
+        '<label class="field">范围<select id="paper-scope">' + opts([['core', '新题库核心 + 原卷（推荐）'], ['all', '全部题库客观题'], ['found', '基础综合 / 名校期末风格客观题']], c.scope) + '</select></label>' +
+        '<label class="field">单选题数<select id="paper-choice">' + opts([[5, '5 题'], [10, '10 题'], [15, '15 题'], [20, '20 题']], c.choice) + '</select></label>' +
+        '<label class="field">填空题数<select id="paper-fill">' + opts([[0, '0 题'], [3, '3 题'], [5, '5 题'], [8, '8 题']], c.fill) + '</select></label>' +
+        '<label class="field">限时<select id="paper-time">' + opts([[15, '15 分钟'], [30, '30 分钟'], [45, '45 分钟'], [60, '60 分钟']], c.minutes) + '</select></label>' +
+      '</div>' +
+      '<p class="paper-note">提示：范围“基础综合/名校期末风格”客观题较少，填空题会自动截为可用的 0 题并调整题量；所有试卷独立计分，不写入刷题进度、错题本与诊断。</p>' +
+      '<div class="dx-actions"><button class="btn primary" type="button" data-action="paper-start">开始组卷并计时</button><a class="btn ghost" href="#/bank/new">先去题库</a></div></section>' +
+      '<p class="footer-note">组卷可反复使用：交卷后点“按同配置再来一套”会重新随机抽题；每次结果只保存在当前会话。</p>' +
+    '</div>';
+  }
+  function viewPaperExam() {
+    const ids = ui.paper.ids || [];
+    const choiceQ = ids.map(id => QMAP.get(id)).filter(q => q && q.type === 'choice');
+    const fillQ = ids.map(id => QMAP.get(id)).filter(q => q && q.type === 'fill');
+    const qHtml = (q, num) => {
+      const ans = ui.paper.answers[q.id];
+      const meta = q.bank === 'orig' ? ('原卷 · 第 ' + q.no + ' 题') : (q.bank === 'new' ? '新题库 · ' + chapterLabel(q.chapter) : q.moduleLabel);
+      let body = '<div class="q-stem">' + (q.stemHtml || esc(q.stem || '')) + '</div>';
+      if (q.type === 'choice') {
+        body += '<div class="options" style="margin-top:10px" role="radiogroup" aria-label="第 ' + num + ' 题选项">' + (q.options || []).map((o, i) =>
+          '<button class="opt' + (ans === i ? ' selected' : '') + '" type="button" data-paper-opt="' + i + '" data-qid="' + esc(q.id) + '"><span class="opt-key">' + 'ABCD'[i] + '</span><span class="opt-text">' + (q.optionsHtml && q.optionsHtml[i] ? q.optionsHtml[i] : esc(o)) + '</span></button>').join('') + '</div>';
+      } else {
+        body += '<input class="paper-fill" type="text" data-paper-fill data-qid="' + esc(q.id) + '" autocomplete="off" placeholder="输入答案后继续" value="' + esc(ans || '') + '" aria-label="第 ' + num + ' 题答案">';
+      }
+      return '<section class="panel paper-q" data-paper-q="' + esc(q.id) + '"><div class="paper-q-head"><b class="paper-q-no">' + num + '.</b><span class="pill style">' + esc(meta) + '</span><span class="pill">' + esc(q.style) + '</span>' + diffDots(q.difficulty) + '</div>' + body + '</section>';
+    };
+    let n = 0;
+    return '<div class="view paper-view">' +
+      '<section class="page-head"><p class="eyebrow">组卷模拟 · 限时 ' + ui.paper.config.minutes + ' 分钟</p><h1>模拟试卷</h1><p class="lead">共 ' + ids.length + ' 题（单选/判断 ' + choiceQ.length + ' 题 + 填空 ' + fillQ.length + ' 题）。全部答完后点“交卷”，或等倒计时自动交卷；中途可点底部导航离开，试卷会保留到重新组卷。</p></section>' +
+      '<div class="paper-bar"><span id="paper-timer" class="dx-timer" role="timer">剩余 --:--</span><span class="paper-progress">已答 <b id="paper-answered">' + paperAnsweredCount() + '</b> / ' + ids.length + '</span></div>' +
+      (choiceQ.length ? '<h2 class="paper-sec-title">一、单项选择题（含判断）</h2>' + choiceQ.map(q => qHtml(q, ++n)).join('') : '') +
+      (fillQ.length ? '<h2 class="paper-sec-title">二、填空题</h2>' + fillQ.map(q => qHtml(q, ++n)).join('') : '') +
+      '<div class="paper-submit-wrap"><button class="btn primary wide" type="button" data-action="paper-submit">交卷并查看成绩</button></div>' +
+      '<p class="footer-note">交卷前不会显示对错；交卷后给出总分、用时与逐题解析。未作答按错处理。</p>' +
+    '</div>';
+  }
+  function viewPaperResult() {
+    const r = ui.paper.result;
+    if (!r) return viewPaperConfig();
+    const mins = Math.floor(r.spent / 60), secs = r.spent % 60;
+    const advice = r.pct >= 90 ? '这套卷完成得很好，基础客观题已经很稳；把错题回炉后可以加大题量或换“全部题库”。' : (r.pct >= 70 ? '基础不错，但还有失分点；逐题看解析，尤其是错题对应的精讲卡。' : '基础客观题仍有漏洞；先在“基础诊断”和“基础综合”补弱项，再回来做组卷。');
+    const items = r.review.map((it, i) => {
+      const q = it.q;
+      let rightText = '';
+      if (q.type === 'choice') rightText = 'ABCD'[q.answer_index] + '. ' + stripHtml((q.optionsHtml || [])[q.answer_index] || '');
+      else rightText = stripHtml(q.answerHtml || q.answer || '') || ((q.accepted || [])[0] || '');
+      return '<details class="dx-review-item ' + (it.ok ? 'ok' : 'bad') + '"><summary><span class="dx-num">' + (i + 1) + '</span><span class="pill ' + (q.bank === 'orig' ? 'style' : 'chapter') + '">' + esc(q.bank === 'orig' ? '原卷第 ' + q.no + ' 题' : (q.bank === 'new' ? chapterLabel(q.chapter) : q.moduleLabel)) + '</span><span class="dx-rev-stem">' + esc(preview(q, 60)) + '</span><span class="dx-mark">' + (it.ok ? '✓ 正确' : '✗ 错误') + '</span></summary><div class="dx-rev-body"><p class="dx-line"><b>你的答案：</b>' + esc(it.your) + '</p><p class="dx-line"><b>正确答案：</b>' + esc(rightText) + '</p><div class="prose-sm">' + (q.explainHtml || '') + '</div><div class="dx-rev-links"><a class="btn ghost small" href="#/q/' + esc(q.id) + '">去题目页</a>' + (q.topicCard ? '<a class="btn ghost small" href="#/topic/' + esc(q.topicCard) + '">回精讲卡</a>' : '') + '</div></div></details>';
+    }).join('');
+    return '<div class="view">' +
+      '<section class="page-head"><p class="eyebrow">组卷成绩</p><h1>模拟卷结果</h1><p class="lead">共 ' + r.total + ' 题 · 用时 ' + mins + ' 分 ' + secs + ' 秒 · 自动判分（未答按错）</p></section>' +
+      '<section class="panel dx-summary"><div class="dx-score"><b>' + r.right + '</b><span>/ ' + r.total + '</span><i>' + r.pct + '%</i></div><div><h2>整体建议</h2><p>' + esc(advice) + '</p></div></section>' +
+      '<div class="dx-actions"><button class="btn primary" type="button" data-action="paper-retry">按同配置再来一套</button><button class="btn ghost" type="button" data-action="paper-config">重新设置</button><a class="btn ghost" href="#/bank/new">去题库</a></div>' +
+      '<h2 class="sec-title">逐题解析 <span class="count">点开看解析</span></h2><div class="dx-review">' + items + '</div>' +
+      '<p class="footer-note">组卷结果只保存在当前会话，不写入刷题进度与错题本；想长期复习可把错题补进错题本或题目笔记。</p>' +
+    '</div>';
+  }
+  function viewPaper() {
+    if (!ui.paper) ui.paper = { phase: 'config', config: { scope: 'core', choice: 10, fill: 5, minutes: 30 }, ids: [], answers: {}, deadline: 0, startedAt: 0, result: null };
+    if (ui.paper.phase === 'exam' && ui.paper.ids && ui.paper.ids.length) return viewPaperExam();
+    if (ui.paper.phase === 'result' && ui.paper.result) return viewPaperResult();
+    ui.paper.phase = 'config';
+    return viewPaperConfig();
+  }
+
+  /* ---------------- Spaced review ---------------- */
+  function viewReview() {
+    const due = dueQuestions();
+    const list = due.length
+      ? due.map(q => {
+        const tag = q.bank === 'orig' ? '原卷' : (q.bank === 'alg' ? '算法' : (q.bank === 'lab' ? '基础' : (q.chapter === 9 ? '进阶' : '新题')));
+        const title = q.bank === 'orig' ? '第 ' + q.no + ' 题 · ' + preview(q, 60) : (q.bank === 'alg' || q.bank === 'lab' ? q.moduleLabel + ' · ' + q.style + ' · ' + preview(q, 50) : q.group + ' · ' + q.style + ' · ' + preview(q, 50));
+        return '<div class="me-row"><button class="me-main" type="button" data-go="q/' + esc(q.id) + '"><span class="pill ' + (q.bank === 'orig' ? 'style' : 'chapter') + '">' + tag + '</span><span class="me-title">' + esc(title) + '</span></button><button class="mini-btn" type="button" data-action="redo" data-id="' + esc(q.id) + '">重做</button></div>';
+      }).join('')
+      : '<p class="empty-mini">今天没有到期复习题。做错的题 1 天后、做对的题 7 天后会自动进入这里；先去题库练几题吧。</p>';
+    return '<div class="view">' +
+      '<section class="page-head"><p class="eyebrow">间隔复习</p><h1>今日复习队列</h1><p class="lead">错题 1 天后到期，做对的题 7 天后到期；重做后按新结果重新计时。到期题按上次作答时间从早到晚排列。</p></section>' +
+      '<section class="panel"><div class="progress-top"><div class="pt-main"><b>今日待复习：' + due.length + ' 题</b><small>先做最久没碰的题；做错的题会重新进入 1 天复习周期</small></div><div class="progress-num">' + due.length + '</div></div><div class="dx-actions"><a class="btn ghost small" href="#/me">← 返回我的</a><a class="btn primary small" href="#/bank/new">去题库练新题</a></div></section>' +
+      '<h2 class="sec-title">到期列表 <span class="count">' + due.length + '</span></h2>' +
+      '<div class="panel" style="padding:13px"><div class="me-list">' + list + '</div></div>' +
+      '<p class="footer-note">间隔复习只按本机记录计算；换设备请先在“我的”导出/导入学习记录。</p>' +
+    '</div>';
+  }
+
   /* ---------------- Me ---------------- */
   function viewMe() {
     const st = stats();
@@ -1466,6 +1814,7 @@ int main(void)
       ['新题库 · 蓝桥进阶 10', doneOf(extra), extra.length, '#/bank/new'],
       ['原卷 30 题', doneOf(ORIG_QS), ORIG_QS.length, '#/bank/orig'],
       ['算法题库（原创仿真题）', doneOf(ALG_QS), ALG_QS.length, '#/bank/alg'],
+      ['基础综合题库', doneOf(LAB_QS), LAB_QS.length, '#/bank/lab'],
       ['精讲卡 50 张', st.topicsRead, TOPICS.length, '#/topics'],
       ['复习讲义 ' + NOTES.length + ' 份', st.notesRead, NOTES.length, '#/notes']
     ].map(([label, d, total, href]) => {
@@ -1482,13 +1831,17 @@ int main(void)
         '<div class="stat-card"><b>' + st.fav + '</b><span>收藏</span><small>精讲已读 ' + st.topicsRead + ' · 讲义已读 ' + st.notesRead + '</small></div>' +
       '</div>' +
       dxPanel +
+      '<h2 class="sec-title">准入必做清单 <span class="count">' + MUST_QS.filter(q => state.answered[q.id]).length + ' / ' + MUST_QS.length + '</span></h2>' +
+      '<section class="panel dx-last"><div class="progress-top"><div class="pt-main"><b>名校课程 / 实验室准入 · ' + MUST_QS.length + ' 题</b><small>基础、指针、结构体、矩阵、Debug、核心算法；做完去基础诊断限时复测</small></div><a class="btn ghost small" href="#/must">查看清单 →</a></div><div class="bar" style="margin:10px 0 0"><i style="width:' + (MUST_QS.length ? Math.round(MUST_QS.filter(q => state.answered[q.id]).length / MUST_QS.length * 100) : 0) + '%"></i></div></section>' +
+      '<h2 class="sec-title">间隔复习</h2>' +
+      '<section class="panel dx-last"><div class="progress-top"><div class="pt-main"><b>今日复习：' + dueQuestions().length + ' 题到期</b><small>错题 1 天后、做对 7 天后进入复习队列；重做后按新结果重新计时</small></div><a class="btn ghost small" href="#/review">进入复习 →</a></div></section>' +
       '<h2 class="sec-title">掌握度</h2>' + masters +
       '<h2 class="sec-title">错题本 <span class="count">' + wrongQs.length + '</span></h2>' +
       '<div class="panel" style="padding:13px"><div class="me-list">' + rows(wrongQs, 'wrong') + '</div></div>' +
       '<h2 class="sec-title">我的收藏 <span class="count">' + favQs.length + '</span></h2>' +
       '<div class="panel" style="padding:13px"><div class="me-list">' + rows(favQs, 'fav') + '</div></div>' +
       '<h2 class="sec-title">数据与设置</h2>' +
-      '<section class="panel settings-panel"><div class="settings-row"><p>导出 JSON 备份；重置只清空本设备的学习进度（答题、错题、收藏、已读、诊断记录），不会删除题库内容。</p><div class="link-row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-action="export">导出学习记录</button><button class="btn danger-ghost small" type="button" data-action="reset-all">重置学习进度</button></div></div></section>' +
+      '<section class="panel settings-panel"><div class="settings-row"><p>导出 JSON 备份，换设备时可导入合并（同题保留较新记录，收藏/已读取并集）；重置只清空本设备的学习进度（答题、错题、收藏、已读、诊断记录），不会删除题库内容。</p><div class="link-row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-action="export">导出学习记录</button><button class="btn ghost small" type="button" data-action="import-progress">导入学习记录</button><input id="import-file" type="file" accept=".json,application/json" hidden><button class="btn danger-ghost small" type="button" data-action="reset-all">重置学习进度</button></div></div></section>' +
       '<section class="panel settings-panel"><h3>关于本站</h3><ul class="about-list">' +
         '<li><b>版本：</b>C Sprint v' + esc(DATA.meta.version) + '（' + esc(DATA.meta.updated) + '）</li>' +
         '<li><b>内容规模：</b>' + DATA.meta.stats.totalQuestions + ' 题（新题 ' + DATA.meta.stats.newTotal + ' + 原卷 ' + DATA.meta.stats.orig + '）、' + DATA.meta.stats.topics + ' 张精讲卡、' + DATA.meta.stats.notes + ' 份讲义</li>' +
@@ -1572,7 +1925,7 @@ int main(void)
       render(true);
     } else if (action === 'clear-filters') {
       const tab = btn.getAttribute('data-tab') || 'new';
-      filters[tab] = tab === 'alg' ? { module: 'all', style: 'all', status: 'all' } : { chapter: 'all', style: 'all', status: 'all' };
+      filters[tab] = (tab === 'alg' || tab === 'lab') ? { module: 'all', style: 'all', status: 'all', q: '' } : { chapter: 'all', style: 'all', status: 'all', q: '' };
       render(true);
     } else if (action === 'submit-choice') {
       submitChoice();
@@ -1598,14 +1951,45 @@ int main(void)
     } else if (action === 'clear-topic-search') {
       ui.topicQuery = '';
       updateTopicList();
+    } else if (action === 'clear-bank-search') {
+      const tab = btn.getAttribute('data-bank') || 'new';
+      if (filters[tab]) filters[tab].q = '';
+      const inp = document.getElementById('bank-search');
+      if (inp) inp.value = '';
+      updateBankList(tab);
     } else if (action === 'clear-topic-filters') {
       ui.topicQuery = ''; ui.topicChapter = 'all';
       const inp = document.getElementById('topic-search'); if (inp) inp.value = '';
       updateTopicList();
     } else if (action === 'scroll-top') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (action === 'dx-start') {
-      ui.dx = { phase: 'quiz', index: 0, answers: {} };
+    } else if (action === 'try-code') {
+      const q = QMAP.get(btn.getAttribute('data-id') || '');
+      const m = q && String(q.answer || '').match(/```c\r?\n([\s\S]*?)```/);
+      if (m) {
+        if (!ui.lab.engine) ui.lab.engine = defaultLabEngine();
+        ui.lab.code = m[1].trim();
+        ui.lab.input = '';
+        ui.lab.loaded = true;
+        ui.lab.custom = true;
+        ui.lab.last = null; ui.lab.live = ''; ui.lab.phase = ''; ui.lab.running = false; ui.lab.elapsed = 0;
+        go('lab');
+      }
+    } else if (action === 'random-question') {
+      const tab = btn.getAttribute('data-tab') || 'new';
+      const pool = filterQuestions(tab).filter(q => !state.answered[q.id]);
+      const all = pool.length ? pool : filterQuestions(tab);
+      if (!all.length) { toast('当前筛选下没有题目'); return; }
+      const pick = all[Math.floor(Math.random() * all.length)];
+      go('q/' + pick.id);
+    } else if (action === 'random-must') {
+      const pool = MUST_QS.filter(q => !state.answered[q.id]);
+      const all = pool.length ? pool : MUST_QS;
+      if (!all.length) return;
+      go('q/' + all[Math.floor(Math.random() * all.length)].id);
+    } else if (action === 'dx-start' || action === 'dx-start-timed') {
+      const timed = action === 'dx-start-timed';
+      ui.dx = { phase: 'quiz', index: 0, answers: {}, timed: timed, deadline: timed ? Date.now() + 8 * 60 * 1000 : 0 };
       if (route.name === 'diagnose') render(); else go('diagnose');
     } else if (action === 'dx-view-last') {
       if (state.diagnose) { ui.dx.phase = 'report'; if (route.name === 'diagnose') render(); else go('diagnose'); }
@@ -1643,6 +2027,18 @@ int main(void)
       const q = DIAG_QS[idx];
       if (q && ui.dx.answers[q.id] == null) { toast('先选一个答案，或点“不会，跳过”'); return; }
       finishDiagnose();
+    } else if (action === 'paper-start') {
+      startPaper();
+    } else if (action === 'paper-submit') {
+      if (route.name === 'paper' && ui.paper && ui.paper.phase === 'exam') finishPaper();
+    } else if (action === 'paper-retry') {
+      const cfg = ui.paper && ui.paper.config;
+      if (cfg) startPaper(cfg); else startPaper();
+    } else if (action === 'paper-config') {
+      const cfg = (ui.paper && ui.paper.config) || { scope: 'core', choice: 10, fill: 5, minutes: 30 };
+      stopPaperTimer();
+      ui.paper = { phase: 'config', config: cfg, ids: [], answers: {}, deadline: 0, startedAt: 0, result: null };
+      render();
     } else if (action === 'lab-engine') {
       const mode = btn.getAttribute('data-engine');
       if (mode === 'clang' && !canUseClang()) { toast('离线单文件不支持真编译，请使用「离线极速 · JSCPP」'); return; }
@@ -1679,6 +2075,9 @@ int main(void)
       }
     } else if (action === 'export') {
       exportState();
+    } else if (action === 'import-progress') {
+      const inp = document.getElementById('import-file');
+      if (inp) inp.click();
     } else if (action === 'reset-all') {
       showConfirm({
         title: '重置全部学习进度？', text: '会清空这台设备上的答题记录、错题本、收藏、精讲与讲义已读状态，且无法撤销。', okText: '清空并重置', danger: true,
@@ -1686,7 +2085,8 @@ int main(void)
           state = defaultState();
           Object.keys(ui.selected).forEach(k => delete ui.selected[k]);
           Object.keys(ui.revealed).forEach(k => delete ui.revealed[k]);
-          ui.dx = { phase: 'intro', index: 0, answers: {} };
+          stopDxTimer();
+          ui.dx = { phase: 'intro', index: 0, answers: {}, timed: false, deadline: 0 };
           saveState(); closeModal(); render(); toast('学习进度已重置');
         }
       });
@@ -1740,6 +2140,17 @@ int main(void)
       return;
     }
 
+    const paperOpt = t.closest('[data-paper-opt]');
+    if (paperOpt) {
+      if (parseRoute().name !== 'paper' || !ui.paper || ui.paper.phase !== 'exam') return;
+      const qid = paperOpt.getAttribute('data-qid') || '';
+      const q = QMAP.get(qid);
+      if (!q || q.type !== 'choice') return;
+      ui.paper.answers[qid] = Number(paperOpt.getAttribute('data-paper-opt'));
+      render(true);
+      return;
+    }
+
     const chip = t.closest('[data-topic-ch]');
     if (chip) {
       ui.topicChapter = chip.getAttribute('data-topic-ch') || 'all';
@@ -1756,6 +2167,29 @@ int main(void)
 
   document.addEventListener('change', function (e) {
     const t = e.target;
+    if (t && t.id === 'import-file') {
+      const file = t.files && t.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = function () {
+          try {
+            const raw = JSON.parse(String(reader.result));
+            const inc = raw && raw.state && typeof raw.state === 'object' ? raw.state : raw;
+            if (!inc || typeof inc !== 'object') throw new Error('bad');
+            state = mergeStates(state, inc);
+            saveState();
+            render(true);
+            toast('学习记录已导入并合并');
+          } catch (err) {
+            toast('导入失败：不是有效的 C Sprint 学习记录 JSON');
+          }
+          t.value = '';
+        };
+        reader.onerror = function () { toast('导入失败：文件读取失败'); t.value = ''; };
+        reader.readAsText(file);
+      }
+      return;
+    }
     if (!(t instanceof HTMLSelectElement)) return;
     if (t.id === 'lab-std') {
       ui.lab.standard = t.value;
@@ -1772,7 +2206,19 @@ int main(void)
 
   document.addEventListener('input', function (e) {
     const t = e.target;
-    if (t && t.id === 'topic-search') {
+    if (t && t.id === 'bank-search') {
+      const tab = t.getAttribute('data-bank') || 'new';
+      if (filters[tab]) { filters[tab].q = t.value; updateBankList(tab); }
+    } else if (t && t.id === 'q-note') {
+      const qid = t.getAttribute('data-qid');
+      if (qid && QMAP.has(qid)) {
+        state.notes = state.notes || {};
+        state.notes[qid] = String(t.value || '').slice(0, 2000);
+        saveState();
+        const s = document.getElementById('q-note-status');
+        if (s) s.textContent = '已保存 · ' + state.notes[qid].length + '/2000';
+      }
+    } else if (t && t.id === 'topic-search') {
       ui.topicQuery = t.value;
       updateTopicList();
     } else if (t && t.id === 'lab-code') {
@@ -1783,6 +2229,11 @@ int main(void)
       if (dbox) dbox.hidden = true;
     } else if (t && t.id === 'lab-input') {
       ui.lab.input = t.value;
+    } else if (t && t.hasAttribute && t.hasAttribute('data-paper-fill')) {
+      if (ui.paper && ui.paper.phase === 'exam') {
+        const qid = t.getAttribute('data-qid') || '';
+        if (QMAP.has(qid)) { ui.paper.answers[qid] = t.value; updatePaperStatus(); }
+      }
     }
   });
 
@@ -1815,14 +2266,14 @@ int main(void)
     let html = '', title = 'C Sprint';
     if (route.name === 'home') { html = viewHome(); title = 'C Sprint · C 语言期末 × 蓝桥杯'; }
     else if (route.name === 'bank') {
-      const bk = ['new', 'orig', 'alg'].includes(route.tab) ? route.tab : 'new';
+      const bk = ['new', 'orig', 'alg', 'lab'].includes(route.tab) ? route.tab : 'new';
       html = viewBank(bk);
-      title = (bk === 'orig' ? '原卷 30 题' : (bk === 'alg' ? '算法题库' : '新题库')) + ' · C Sprint';
+      title = (bk === 'orig' ? '原卷 30 题' : (bk === 'alg' ? '算法题库' : (bk === 'lab' ? '基础综合' : '新题库'))) + ' · C Sprint';
     }
     else if (route.name === 'q') {
       html = viewQuestion(route.id);
       const q = QMAP.get(route.id);
-      title = q ? ((q.bank === 'orig' ? '原卷第 ' + q.no + ' 题' : (q.bank === 'alg' ? '算法 · ' + q.moduleLabel : '新题 ' + q.group)) + ' · C Sprint') : '题目不存在 · C Sprint';
+      title = q ? ((q.bank === 'orig' ? '原卷第 ' + q.no + ' 题' : (q.bank === 'alg' ? '算法 · ' + q.moduleLabel : (q.bank === 'lab' ? '基础 · ' + q.moduleLabel : '新题 ' + q.group))) + ' · C Sprint') : '题目不存在 · C Sprint';
     } else if (route.name === 'topics') { html = viewTopics(); title = '精讲卡 · C Sprint'; }
     else if (route.name === 'topic') {
       html = viewTopic(route.id);
@@ -1840,12 +2291,17 @@ int main(void)
       else { ui.dx.phase = 'intro'; html = viewDxIntro(); }
       title = '基础概念诊断 · C Sprint';
     }
+    else if (route.name === 'review') { html = viewReview(); title = '今日复习 · C Sprint'; }
+    else if (route.name === 'must') { html = viewMust(); title = '准入必做清单 · C Sprint'; }
+    else if (route.name === 'paper') { html = viewPaper(); title = '组卷模拟 · C Sprint'; }
     else { html = notFoundView('页面不存在', ''); title = '页面不存在 · C Sprint'; }
 
     app.innerHTML = html;
     renderTopbar(route);
     renderNav(activeNav(route));
     if (route.name === 'lab') updateLabUi();
+    if (route.name === 'diagnose' && ui.dx.phase === 'quiz' && ui.dx.timed) startDxTimer(); else stopDxTimer();
+    if (route.name === 'paper') startPaperTimer(); else stopPaperTimer();
     document.title = title;
     if (keepScroll) {
       requestAnimationFrame(function () { window.scrollTo(0, y); });

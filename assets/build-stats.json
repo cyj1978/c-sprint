@@ -1,5 +1,5 @@
 {
-  "version": "1.6.0",
+  "version": "2.5.0",
   "updated": "2026-12-27",
   "stats": {
     "topics": 50,
@@ -8,18 +8,20 @@
     "newExtra": 10,
     "newTotal": 104,
     "orig": 30,
-    "alg": 20,
-    "notes": 15,
-    "totalQuestions": 154,
-    "bodyChars": 171245,
-    "hanChars": 50924,
+    "alg": 30,
+    "lab": 43,
+    "notes": 16,
+    "totalQuestions": 207,
+    "bodyChars": 211856,
+    "hanChars": 56411,
     "budget": null,
     "breakdown": {
       "topics": 45843,
       "new": 14258,
-      "orig": 7158,
-      "alg": 11923,
-      "notes": 89063,
+      "orig": 7331,
+      "alg": 20211,
+      "lab": 22032,
+      "notes": 99181,
       "static": 3000
     }
   },
@@ -29,6 +31,12 @@
       "title": "总纲与目标：期末、蓝桥杯与真正的 C 语言功底",
       "chars": 4676,
       "han": 3133
+    },
+    {
+      "id": "bridge",
+      "title": "基础衔接路线：从零基础到 C 熟练",
+      "chars": 6959,
+      "han": 4116
     },
     {
       "id": "ch1",
@@ -81,8 +89,8 @@
     {
       "id": "contest",
       "title": "蓝桥专项：从 C 语法到竞赛得分",
-      "chars": 7790,
-      "han": 3434
+      "chars": 9947,
+      "han": 4336
     },
     {
       "id": "stdlib",
@@ -111,8 +119,8 @@
     {
       "id": "sources",
       "title": "来源与校订说明",
-      "chars": 4712,
-      "han": 2107
+      "chars": 5714,
+      "han": 2576
     }
   ]
 }
