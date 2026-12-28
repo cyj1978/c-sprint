@@ -13,9 +13,9 @@ data_js = open(os.path.join(WEB, "assets", "data.js"), encoding="utf-8").read()
 DATA = json.loads(data_js[data_js.index("=") + 1: data_js.rindex(";")])
 APP = open(os.path.join(WEB, "assets", "app.js"), encoding="utf-8").read()
 
-new, orig, alg, lab = DATA["newQuestions"], DATA["origQuestions"], DATA["algQuestions"], DATA["labQuestions"]
+new, orig, sysq, alg, lab = DATA["newQuestions"], DATA["origQuestions"], DATA.get("sysQuestions", []), DATA["algQuestions"], DATA["labQuestions"]
 topics, notes = DATA["topics"], DATA["notes"]
-allq = new + orig + alg + lab
+allq = new + orig + sysq + alg + lab
 qmap = {q["id"]: q for q in allq}
 errors, warnings = [], []
 
@@ -35,8 +35,8 @@ def norm(s):
 # 1) 计数与 ID
 if len(allq) != len(qmap):
     err("题目 ID 重复")
-expect = {"new": 104, "orig": 30, "alg": 30, "lab": 43}
-got = {"new": len(new), "orig": len(orig), "alg": len(alg), "lab": len(lab)}
+expect = {"new": 104, "orig": 30, "sys": 39, "alg": 30, "lab": 43}
+got = {"new": len(new), "orig": len(orig), "sys": len(sysq), "alg": len(alg), "lab": len(lab)}
 for k in expect:
     if expect[k] != got[k]:
         err(f"{k} 题数 {got[k]} != {expect[k]}")
@@ -69,13 +69,36 @@ for q in allq:
     else:
         err(f"{qid} 未知 type {q['type']}")
 
-# 3) 重复题（题干归一化后前 80 字）
+# 2b) 系统卷专项：两套卷、分值、逐题核验字段、重复标注
+for p in DATA.get("sysPapers", []):
+    if not p.get("title") or not p.get("summary"):
+        err(f"系统卷 paper {p.get('id')} 缺标题/说明")
+if len(sysq) != 39:
+    err(f"系统卷题数 {len(sysq)} != 39")
+else:
+    sp = Counter(q.get("paper") for q in sysq)
+    if sp != Counter({1: 16, 2: 23}):
+        err(f"系统卷分卷题数异常 {dict(sp)}")
+    for q in sysq:
+        if not q.get("paperLabel") or not q.get("topic") or not q.get("score"):
+            err(f"{q['id']} 系统卷元数据不全")
+        if q.get("dupOf") and q["dupOf"] not in qmap:
+            err(f"{q['id']} dupOf 引用不存在 {q['dupOf']}")
+        if len(q.get("explain", "")) < 150:
+            warn(f"{q['id']} 系统卷解析偏短（{len(q.get('explain', ''))}）")
+        if "核验结论" not in q.get("explain", ""):
+            warn(f"{q['id']} 系统卷解析缺核验结论")
+
+# 3) 重复题（题干归一化后前 80 字）；显式标注 dupOf 的（含系统卷同题）不再告警
 seen = {}
 for q in allq:
     key = norm(q["stem"])[:80]
     if len(key) >= 12:
         if key in seen:
-            warn(f"疑似重复题干：{seen[key]} 与 {q['id']}")
+            prev = qmap[seen[key]]
+            marked = q.get("dupOf") in (prev["id"], q["id"]) or prev.get("dupOf") in (prev["id"], q["id"]) or (q["bank"] == "sys" and prev["bank"] == "sys")
+            if not marked:
+                warn(f"疑似重复题干：{seen[key]} 与 {q['id']}")
         else:
             seen[key] = q["id"]
 
@@ -127,6 +150,9 @@ for i in must:
     if i not in qmap:
         err(f"MUST_IDS 引用不存在 {i}")
 must_bank = Counter(qmap[i]["bank"] for i in must if i in qmap)
+sys_explain = [len(q.get("explain", "")) for q in sysq]
+if sys_explain:
+    print("系统卷解析均长", round(sum(sys_explain) / len(sys_explain)), "字（min", min(sys_explain), "max", max(sys_explain), "）")
 
 # 7) 算法/基础题样本与代码覆盖
 sample_stats = {}

@@ -29,11 +29,12 @@ import bank_extra  # noqa: E402
 import bank_new_a  # noqa: E402
 import bank_new_b  # noqa: E402
 import orig_bank  # noqa: E402
+import sys_bank  # noqa: E402
 import topics_a  # noqa: E402
 import topics_b  # noqa: E402
 
-VERSION = "2.5.0"
-UPDATED = "2026-12-27"
+VERSION = "2.7.0"
+UPDATED = "2026-12-28"
 # 2026-12-27 用户确认取消 20 万字硬上限：保留统计，不再拦截构建
 MAX_CHARS = None
 
@@ -199,7 +200,8 @@ def _render_bare(text):
         if not ln.strip():
             flush()
             continue
-        is_code = bool(CODE_LINE.match(ln))
+        # Markdown bold paragraphs (**...**) must stay prose; bare C comment/deref lines still classify as code.
+        is_code = (not ln.lstrip().startswith("**")) and bool(CODE_LINE.match(ln))
         if mode is None:
             mode = "code" if is_code else "text"
         elif is_code != (mode == "code"):
@@ -216,6 +218,10 @@ def norm_question(q, bank):
     if bank == "orig":
         q["id"] = f"o-{q['no']:02d}"
         q["group"] = q.get("topic") or ""
+    if bank == "sys":
+        q["id"] = f"s{q['paper']}-{q['no']:02d}"
+        q["group"] = q.get("topic") or ""
+        q["paperLabel"] = "卷一" if q["paper"] == 1 else "卷二"
     if bank in ("alg", "lab"):
         q["group"] = q.get("module") or ""
     if q.get("type") == "choice" and not q.get("answer"):
@@ -294,6 +300,44 @@ def check_questions(new_qs, orig_qs, topic_ids):
     assert q29["type"] == "choice" and q29["answer_index"] == 3
 
 
+def check_sys(qs, papers, existing_ids):
+    ids = [q["id"] for q in qs]
+    assert len(ids) == len(set(ids)) == 39, len(ids)
+    by_paper = defaultdict(list)
+    for q in qs:
+        by_paper[q["paper"]].append(q)
+    assert sorted(by_paper) == [1, 2], sorted(by_paper)
+    assert [len(by_paper[p]) for p in (1, 2)] == [16, 23], [len(by_paper[p]) for p in (1, 2)]
+    for p in (1, 2):
+        assert [q["no"] for q in by_paper[p]] == list(range(1, len(by_paper[p]) + 1)), p
+    assert len(papers) == 2 and [p["id"] for p in papers] == [1, 2]
+    for p, expect_n, expect_score in ((1, 16, 100), (2, 23, 100)):
+        total = 0
+        for q in by_paper[p]:
+            pts = int(str(q.get("score", "0")).replace("分", ""))
+            total += pts
+        assert total == expect_score, (p, total)
+    for q in qs:
+        for k in ("stem", "answer", "explain", "topic", "score"):
+            assert q.get(k), f"{q['id']} missing {k}"
+        assert q["style"] in ("单选", "填空", "读程序", "编程", "简答", "程序填空"), q["id"]
+        assert 1 <= q["difficulty"] <= 3, q["id"]
+        assert 1 <= q["chapter"] <= 8, q["id"]
+        assert len(q.get("explain", "")) >= 150, (q["id"], len(q.get("explain", "")))
+        if q["type"] == "choice":
+            assert len(q.get("options") or []) == 4 and 0 <= q["answer_index"] < 4, q["id"]
+        elif q["type"] == "fill":
+            assert q.get("accepted") and q.get("answer"), q["id"]
+        elif q["type"] == "self":
+            assert q.get("answer"), q["id"]
+        else:
+            raise AssertionError((q["id"], q["type"]))
+        if q.get("dupOf"):
+            assert q["dupOf"] in existing_ids, (q["id"], q["dupOf"])
+    # 两卷相同题（main 填空）是有意保留，已在解析中说明
+    assert sum(1 for q in qs if q.get("dupOf")) == 16
+
+
 def check_alg(qs, modules):
     mids = [m["id"] for m in modules]
     assert len(mids) == len(set(mids)) == 10, mids
@@ -352,11 +396,14 @@ def main():
     orig_raw = orig_bank.QUESTIONS
     new_qs = [norm_question(q, "new") for q in new_raw]
     orig_qs = [norm_question(q, "orig") for q in orig_raw]
+    sys_qs = [norm_question(q, "sys") for q in sys_bank.QUESTIONS]
     alg_qs = [norm_question(q, "alg") for q in alg_bank.QUESTIONS + alg_bank_b.QUESTIONS_B]
     lab_qs = [norm_question(q, "lab") for q in found_bank.FOUND_QUESTIONS + lab_bank.QUESTIONS + exam_bank.QUESTIONS]
     lab_modules = found_bank.FOUND_MODULES + lab_bank.LAB_MODULES + [exam_bank.MODULE]
     topic_ids = {t["id"] for t in topics_src}
     check_questions(new_qs, orig_qs, topic_ids)
+    existing_ids = {q["id"] for q in new_qs + orig_qs + alg_qs + lab_qs}
+    check_sys(sys_qs, sys_bank.PAPERS, existing_ids)
     check_alg(alg_qs, alg_bank.ALG_MODULES)
     check_lab(lab_qs, lab_modules)
 
@@ -372,6 +419,10 @@ def main():
             q["sibling"] = sib[0] if sib else ""
         q["topicCard"] = q["group"] if q["group"] in topic_ids else ""
     for q in orig_qs:
+        q["topicCard"] = q["topic"] if q["topic"] in topic_ids else ""
+        q["relatedNew"] = by_group.get(q["topic"], [])
+        q["sibling"] = ""
+    for q in sys_qs:
         q["topicCard"] = q["topic"] if q["topic"] in topic_ids else ""
         q["relatedNew"] = by_group.get(q["topic"], [])
         q["sibling"] = ""
@@ -410,7 +461,7 @@ def main():
         })
 
     # 正文字符统计：只计用户可见正文（不含 HTML/JS/CSS 与界面标签）
-    stat = {"topics": 0, "new": 0, "orig": 0, "alg": 0, "lab": 0, "notes": 0}
+    stat = {"topics": 0, "new": 0, "orig": 0, "sys": 0, "alg": 0, "lab": 0, "notes": 0}
     for t in topics:
         parts = [t["title"], t["one"], text_of(t["explainHtml"]), t["code"]]
         parts += t["pitfalls"] + t["exams"]
@@ -423,6 +474,10 @@ def main():
         parts = [text_of(q["stemHtml"]), text_of(q["answerHtml"]), text_of(q["explainHtml"]), q.get("point", "")]
         parts += [text_of(o) for o in q.get("optionsHtml", [])]
         stat["orig"] += len(re.sub(r"\s+", "", "\n".join(parts)))
+    for q in sys_qs:
+        parts = [text_of(q["stemHtml"]), text_of(q["answerHtml"]), text_of(q["explainHtml"]), text_of(q.get("pitfallHtml", ""))]
+        parts += [text_of(o) for o in q.get("optionsHtml", [])]
+        stat["sys"] += len(re.sub(r"\s+", "", "\n".join(parts)))
     for q in alg_qs:
         parts = [text_of(q["stemHtml"]), text_of(q["answerHtml"]), text_of(q["explainHtml"]), text_of(q.get("pitfallHtml", ""))]
         parts += [text_of(o) for o in q.get("optionsHtml", [])]
@@ -456,10 +511,12 @@ def main():
                 "newExtra": len([q for q in new_qs if q["chapter"] == 9]),
                 "newTotal": len(new_qs),
                 "orig": len(orig_qs),
+                "sys": len(sys_qs),
+                "sysPapers": len(sys_bank.PAPERS),
                 "alg": len(alg_qs),
                 "lab": len(lab_qs),
                 "notes": len(notes),
-                "totalQuestions": len(new_qs) + len(orig_qs) + len(alg_qs) + len(lab_qs),
+                "totalQuestions": len(new_qs) + len(orig_qs) + len(sys_qs) + len(alg_qs) + len(lab_qs),
                 "bodyChars": total,
                 "hanChars": han_count(all_plain),
                 "budget": MAX_CHARS,
@@ -470,6 +527,9 @@ def main():
         "topics": topics,
         "newQuestions": new_qs,
         "origQuestions": orig_qs,
+        "sysQuestions": sys_qs,
+        "sysPapers": sys_bank.PAPERS,
+        "sysNote": sys_bank.SYS_NOTE,
         "algQuestions": alg_qs,
         "algModules": alg_bank.ALG_MODULES,
         "labQuestions": lab_qs,
@@ -495,7 +555,7 @@ def main():
     print("    正文合计", total, "(无硬上限) 汉字", data["meta"]["stats"]["hanChars"])
     for k, v in stat.items():
         print(f"    {k:8s} {v}")
-    print("    新题", len(new_qs), "原卷", len(orig_qs), "算法题", len(alg_qs), "实验室题", len(lab_qs), "精讲", len(topics), "讲义", len(notes))
+    print("    新题", len(new_qs), "原卷", len(orig_qs), "系统卷", len(sys_qs), "算法题", len(alg_qs), "实验室题", len(lab_qs), "精讲", len(topics), "讲义", len(notes))
     print("    讲义明细", " ".join(f"{n['id']}:{n['chars']}" for n in notes))
 
 

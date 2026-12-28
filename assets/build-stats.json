@@ -1,6 +1,6 @@
 {
-  "version": "2.5.0",
-  "updated": "2026-12-27",
+  "version": "2.7.0",
+  "updated": "2026-12-28",
   "stats": {
     "topics": 50,
     "methodTopics": 3,
@@ -8,20 +8,23 @@
     "newExtra": 10,
     "newTotal": 104,
     "orig": 30,
+    "sys": 39,
+    "sysPapers": 2,
     "alg": 30,
     "lab": 43,
     "notes": 16,
-    "totalQuestions": 207,
-    "bodyChars": 211856,
-    "hanChars": 56411,
+    "totalQuestions": 246,
+    "bodyChars": 228099,
+    "hanChars": 57055,
     "budget": null,
     "breakdown": {
       "topics": 45843,
       "new": 14258,
-      "orig": 7331,
-      "alg": 20211,
-      "lab": 22032,
-      "notes": 99181,
+      "orig": 7255,
+      "sys": 16096,
+      "alg": 19689,
+      "lab": 21426,
+      "notes": 100532,
       "static": 3000
     }
   },
@@ -119,8 +122,8 @@
     {
       "id": "sources",
       "title": "来源与校订说明",
-      "chars": 5714,
-      "han": 2576
+      "chars": 7065,
+      "han": 3220
     }
   ]
 }
