@@ -14,8 +14,8 @@
     "lab": 43,
     "notes": 16,
     "totalQuestions": 246,
-    "bodyChars": 228099,
-    "hanChars": 57055,
+    "bodyChars": 228563,
+    "hanChars": 57338,
     "budget": null,
     "breakdown": {
       "topics": 45843,
@@ -24,7 +24,7 @@
       "sys": 16096,
       "alg": 19689,
       "lab": 21426,
-      "notes": 100532,
+      "notes": 100996,
       "static": 3000
     }
   },
@@ -122,8 +122,8 @@
     {
       "id": "sources",
       "title": "来源与校订说明",
-      "chars": 7065,
-      "han": 3220
+      "chars": 7529,
+      "han": 3503
     }
   ]
 }

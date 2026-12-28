@@ -24,6 +24,7 @@
   const SYS_QS = DATA.sysQuestions || [];
   const SYS_PAPERS = DATA.sysPapers || [];
   const SYS_NOTE = DATA.sysNote || '';
+  const ORIG_ALL = ORIG_QS.concat(SYS_QS);
   const ALL_QS = NEW_QS.concat(ORIG_QS, SYS_QS, ALG_QS, LAB_QS);
   const TOPICS = DATA.topics || [];
   const NOTES = DATA.notes || [];
@@ -77,7 +78,7 @@
 
   /* ---------------- state ---------------- */
   function defaultState() {
-    return { answered: {}, fav: [], readTopics: [], readNotes: [], daily: { date: '', attempts: 0 }, last: null, diagnose: null, notes: {} };
+    return { answered: {}, fav: [], readTopics: [], readNotes: [], flash: [], daily: { date: '', attempts: 0 }, last: null, diagnose: null, notes: {} };
   }
   function cleanState(raw) {
     const s = defaultState();
@@ -95,6 +96,7 @@
     if (Array.isArray(raw.fav)) s.fav = Array.from(new Set(raw.fav.filter(id => QMAP.has(id))));
     if (Array.isArray(raw.readTopics)) s.readTopics = Array.from(new Set(raw.readTopics.filter(id => TMAP.has(id))));
     if (Array.isArray(raw.readNotes)) s.readNotes = Array.from(new Set(raw.readNotes.filter(id => NMAP.has(id))));
+    if (Array.isArray(raw.flash)) s.flash = Array.from(new Set(raw.flash.filter(id => typeof id === 'string' && id.length <= 40)));
     if (raw.daily && typeof raw.daily === 'object') {
       s.daily = { date: String(raw.daily.date || ''), attempts: Math.max(0, Number(raw.daily.attempts) || 0) };
     }
@@ -130,14 +132,15 @@
 
   const filters = {
     new: { chapter: 'all', style: 'all', status: 'all', q: '' },
-    orig: { chapter: 'all', style: 'all', status: 'all', q: '' },
-    sys: { chapter: 'all', style: 'all', status: 'all', q: '' },
+    orig: { chapter: 'all', style: 'all', status: 'all', q: '', source: 'all', dedup: false },
+    sys: { chapter: 'all', style: 'all', status: 'all', q: '', source: 'all', dedup: false },
     alg: { module: 'all', style: 'all', status: 'all', q: '' },
     lab: { module: 'all', style: 'all', status: 'all', q: '' }
   };
   const ui = {
     selected: {}, revealed: {}, topicQuery: '', topicChapter: 'all',
-    ask: { qid: '', draft: '', logs: {}, ctx: {} },
+    ask: { qid: '', draft: '', logs: {}, ctx: {}, pending: null },
+    flash: { order: [], idx: 0, flipped: false },
     currentRoute: null, modalOk: null, lastFocus: null,
     lab: { example: 'hello', code: '', input: '', last: null, elapsed: 0, running: false, loaded: false, engine: null, live: '', phase: '', standard: 'c17', custom: false },
     dx: { phase: 'intro', index: 0, answers: {}, timed: false, deadline: 0 },
@@ -146,6 +149,7 @@
   let dxTimerId = 0;
   let paperTimerId = 0;
   let cramTimerId = 0;
+  let swReg = null, swUpdateReady = false, swReloading = false, swHadController = false;
   let navCount = 0;
   let firstRender = true;
   let toastTimer = 0;
@@ -202,7 +206,10 @@
     const path = (qi >= 0 ? raw.slice(0, qi) : raw).replace(/\/+$/, '');
     const parts = path.split('/').filter(Boolean).map(p => decodeURIComponent(p));
     if (!parts.length) return { name: 'home' };
-    if (parts[0] === 'bank') return { name: 'bank', tab: ['new', 'orig', 'sys', 'alg', 'lab'].includes(parts[1]) ? parts[1] : 'new' };
+    if (parts[0] === 'bank') {
+      if (parts[1] === 'sys') return { name: 'bank', tab: 'orig', legacySys: true };
+      return { name: 'bank', tab: ['new', 'orig', 'alg', 'lab'].includes(parts[1]) ? parts[1] : 'new' };
+    }
     if (parts[0] === 'q') return { name: 'q', id: parts.slice(1).join('/') };
     if (parts[0] === 'topics') return { name: 'topics' };
     if (parts[0] === 'topic') return { name: 'topic', id: parts.slice(1).join('/') };
@@ -215,6 +222,8 @@
     if (parts[0] === 'must') return { name: 'must' };
     if (parts[0] === 'paper') return { name: 'paper' };
     if (parts[0] === 'cram') return { name: 'cram' };
+    if (parts[0] === 'weak') return { name: 'weak' };
+    if (parts[0] === 'cards') return { name: 'cards' };
     return { name: 'unknown' };
   }
 
@@ -278,6 +287,7 @@
     out.fav = Array.from(new Set(out.fav.concat(b.fav)));
     out.readTopics = Array.from(new Set(out.readTopics.concat(b.readTopics)));
     out.readNotes = Array.from(new Set(out.readNotes.concat(b.readNotes)));
+    out.flash = Array.from(new Set((out.flash || []).concat(b.flash || [])));
     Object.keys(b.notes || {}).forEach(id => {
       if (!out.notes[id] || (b.notes[id] || '').length > (out.notes[id] || '').length) out.notes[id] = b.notes[id];
     });
@@ -288,7 +298,7 @@
     return out;
   }
   function nextQuestion(q) {
-    const list = q.bank === 'orig' ? ORIG_QS : (q.bank === 'sys' ? SYS_QS : (q.bank === 'alg' ? ALG_QS : (q.bank === 'lab' ? LAB_QS : NEW_QS)));
+    const list = (q.bank === 'orig' || q.bank === 'sys') ? ORIG_ALL : (q.bank === 'alg' ? ALG_QS : (q.bank === 'lab' ? LAB_QS : NEW_QS));
     const i = list.findIndex(x => x.id === q.id);
     if (i < 0 || !list.length) return null;
     return list[(i + 1) % list.length];
@@ -314,6 +324,16 @@
   function qTagLabel(q) {
     return q.bank === 'orig' ? '原卷' : (q.bank === 'sys' ? q.paperLabel : (q.bank === 'alg' ? '算法' : (q.bank === 'lab' ? '基础' : (q.chapter === 9 ? '进阶' : '新题'))));
   }
+  function stemKeyOf(q) {
+    return stripHtml(q.stemHtml || q.stem || '').replace(/\s+/g, '').toLowerCase().slice(0, 180);
+  }
+  function isOrigDup(q) {
+    if (!q || q.bank !== 'sys') return false;
+    if (q.dupOf) return true;
+    const k = stemKeyOf(q);
+    return SYS_QS.some(x => x.id !== q.id && x.id < q.id && stemKeyOf(x) === k);
+  }
+  function origDupCount() { return SYS_QS.filter(isOrigDup).length; }
 
   /* ---------------- topbar & nav ---------------- */
   function brandHtml() {
@@ -331,9 +351,9 @@
         const isSys = q.bank === 'sys';
         const isMod = isAlg || isLab;
         const title = q.bank === 'orig' ? ('第 ' + q.no + ' 题 · ' + q.style) : (isSys ? (q.paperLabel + '第 ' + q.no + ' 题 · ' + q.style) : (isMod ? (q.moduleLabel + ' · ' + q.style) : (q.style + ' · ' + q.group)));
-        const backTo = q.bank === 'orig' ? 'bank/orig' : (isSys ? 'bank/sys' : (isAlg ? 'bank/alg' : (isLab ? 'bank/lab' : 'bank/new')));
+        const backTo = (q.bank === 'orig' || isSys) ? 'bank/orig' : (isAlg ? 'bank/alg' : (isLab ? 'bank/lab' : 'bank/new'));
         html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="' + backTo + '" aria-label="返回">' + I.back + '</button>' +
-          '<div class="top-title"><small>' + (q.bank === 'orig' ? '原卷 30 题' : (isSys ? '系统卷 39 题 · ' + q.paperLabel : (isAlg ? '算法题库' : (isLab ? '基础综合' : '新题库')))) + '</small><b>' + esc(title) + '</b></div>' +
+          '<div class="top-title"><small>' + ((q.bank === 'orig' || isSys) ? ('原卷 69 题 · ' + (isSys ? '系统卷' + q.paperLabel : '期末原卷')) : (isAlg ? '算法题库' : (isLab ? '基础综合' : '新题库'))) + '</small><b>' + esc(title) + '</b></div>' +
           '<span class="top-chip">' + esc(isAlg ? '原创仿真题' : (isLab ? '原创变式' : (isSys ? '答案已核验' : (q.chapter === 9 ? '蓝桥进阶' : chapterLabel(q.chapter))))) + '</span></div>';
       } else html = defaultTop();
     } else if (route.name === 'topic') {
@@ -373,6 +393,15 @@
       html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="" aria-label="返回首页">' + I.back + '</button>' +
         '<div class="top-title"><small>高级语言程序设计</small><b>一天极速备考</b></div>' +
         '<span class="top-chip">12月29日 09:00</span></div>';
+    } else if (route.name === 'weak') {
+      html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="me" aria-label="返回我的">' + I.back + '</button>' +
+        '<div class="top-title"><small>按练习记录自动选最弱</small><b>薄弱章节 · 一键补弱</b></div>' +
+        '<span class="top-chip">只练错题/弱项</span></div>';
+    } else if (route.name === 'cards') {
+      const k = (state.flash || []).filter(id => LOCAL_KB.some(e => e.id === id)).length;
+      html = '<div class="topbar-in detail"><button class="back-btn" type="button" data-back="" aria-label="返回首页">' + I.back + '</button>' +
+        '<div class="top-title"><small>考前速记</small><b>规则闪卡 · ' + k + ' / ' + LOCAL_KB.length + ' 会了</b></div>' +
+        '<span class="top-chip">约 5 分钟</span></div>';
     } else html = defaultTop();
     topbar.innerHTML = html;
   }
@@ -390,7 +419,7 @@
     if (route.name === 'q') return 'bank';
     if (route.name === 'topic') return 'topics';
     if (route.name === 'note') return 'notes';
-    if (route.name === 'review' || route.name === 'must') return 'me';
+    if (route.name === 'review' || route.name === 'must' || route.name === 'weak') return 'me';
     if (['bank', 'topics', 'notes', 'me'].includes(route.name)) return route.name;
     if (route.name === 'paper' || route.name === 'cram') return 'home';
     return 'home';
@@ -552,6 +581,7 @@
       : '<a class="btn primary" href="' + continueHref + '">' + esc(continueLabel) + I.arrow + '</a><a class="btn ghost" href="#/me">看错题本</a>';
 
     return '<div class="view">' +
+      (swUpdateReady ? swUpdateCardHtml() : '') +
       '<section class="hero">' +
         '<p class="kicker">C SPRINT ' + esc(meta.version) + ' · 期末 × 蓝桥 × 实验室</p>' +
         '<h1>把 C 语言练成<br><em>肌肉记忆</em></h1>' +
@@ -601,13 +631,14 @@
       '<section class="section">' +
         '<div class="section-head"><h2>快捷入口</h2><span>按当前任务直接进</span></div>' +
         '<div class="quick-grid">' +
-          '<a class="quick-card" href="#/bank/orig"><span class="q-ico">' + I.play + '</span><b>原卷 30 题</b><span>限时摸底 · 逐题解析 · 特殊标记</span></a>' +
-          '<a class="quick-card" href="#/bank/sys"><span class="q-ico">' + I.check + '</span><b>系统卷 39 题 · 已核验</b><span>两套考试系统卷：逐题核验答案解析、重复题互链、写法瑕疵标注</span></a>' +
+          '<a class="quick-card" href="#/bank/orig"><span class="q-ico">' + I.play + '</span><b>原卷 69 题 · 期末 30 + 系统卷 39</b><span>逐题解析 · 系统卷已核验 · 重复题互链/一键去重 · 按来源筛选</span></a>' +
           '<a class="quick-card" href="#/bank/new"><span class="q-ico">' + I.bolt + '</span><b>新题库 104 题</b><span>94 道同考点变式 + 10 道蓝桥进阶</span></a>' +
           '<a class="quick-card" href="#/topics"><span class="q-ico">' + I.topics + '</span><b>精讲卡 50 张</b><span>一句话理解 · 代码 · 易错 · 考法</span></a>' +
           '<a class="quick-card" href="#/notes"><span class="q-ico">' + I.lab + '</span><b>详细讲义 ' + NOTES.length + ' 份</b><span>第 1～8 章 + 蓝桥 + 标准库 + 嵌入式 + 拓展</span></a>' +
           '<a class="quick-card paper-entry" href="#/paper"><span class="q-ico">' + I.play + '</span><b>组卷模拟 · 期末标准仿真卷</b><span>15 单选 + 10 填空 + 5 程序分析 + 4 程序设计 = 100 分 / 120 分钟；也可自由组客观题卷</span></a>' +
           '<a class="quick-card cram-entry" href="#/cram"><span class="q-ico">' + I.bolt + '</span><b>一天极速备考 · 考前路线</b><span>按考试通知题型分值：时间分配、4 步冲刺、高频程序设计 4 题</span></a>' +
+          '<a class="quick-card cards-entry" href="#/cards"><span class="q-ico">' + I.check + '</span><b>考前速记闪卡 · ' + LOCAL_KB.length + ' 条规则</b><span>5 分钟过一遍：先回忆 → 翻面看定义/代码/易错点 → 标记「会了」</span></a>' +
+          '<a class="quick-card weak-entry" href="#/weak"><span class="q-ico">' + I.play + '</span><b>薄弱章节 · 一键补弱</b><span>按正确率找最弱两章/错题，自动生成 10 题补弱卷</span></a>' +
           '<a class="quick-card lab-entry" href="#/lab"><span class="q-ico">' + I.terminal + '</span><span class="lab-entry-text"><b>代码演练场 · Clang 真编译</b><span>真 Clang 21 编译（首次约 23MB）+ 离线极速 JSCPP；本地 Web Worker 执行，代码不上传</span></span><span class="lab-entry-go">进入 →</span></a>' +
         '</div>' +
       '</section>' +
@@ -624,13 +655,19 @@
   }
 
   /* ---------------- Bank ---------------- */
-  function bankQuestions(tab) { return tab === 'orig' ? ORIG_QS : (tab === 'sys' ? SYS_QS : (tab === 'alg' ? ALG_QS : (tab === 'lab' ? LAB_QS : NEW_QS))); }
+  function bankQuestions(tab) { return tab === 'orig' ? ORIG_ALL : (tab === 'sys' ? SYS_QS : (tab === 'alg' ? ALG_QS : (tab === 'lab' ? LAB_QS : NEW_QS))); }
   function filterQuestions(tab) {
     const f = filters[tab];
     return bankQuestions(tab).filter(q => {
       if (tab === 'alg' || tab === 'lab') {
         if (f.module !== 'all' && q.module !== f.module) return false;
       } else if (f.chapter !== 'all' && String(q.chapter) !== f.chapter) return false;
+      if (tab === 'orig') {
+        if (f.source === 'orig' && q.bank !== 'orig') return false;
+        if (f.source === 'sys' && q.bank !== 'sys') return false;
+        if ((f.source === 's1' || f.source === 's2') && !(q.bank === 'sys' && ('s' + q.paper) === f.source)) return false;
+        if (f.dedup && isOrigDup(q)) return false;
+      }
       if (f.style !== 'all' && q.style !== f.style) return false;
       if (f.status === 'unanswered' && state.answered[q.id]) return false;
       if (f.status === 'wrong' && qResult(q.id) !== 'wrong') return false;
@@ -645,7 +682,7 @@
     });
   }
   function styleList(tab) {
-    const order = tab === 'orig' ? ['单选', '填空', '读程序', '编程']
+    const order = tab === 'orig' ? ['单选', '填空', '读程序', '简答', '编程', '程序填空']
       : (tab === 'sys' ? ['单选', '填空', '读程序', '简答', '编程', '程序填空']
       : (tab === 'alg' ? ['编程', '读程序', '单选', '填空', '程序填空']
       : (tab === 'lab' ? ['判断', '单选', '编程', '改错', '读程序', '程序填空'] : ['单选', '读程序', '填空', '改错', '编程', '程序填空'])));
@@ -666,7 +703,7 @@
     const chapterCls = (q.chapter === 9 || isModule) ? 'pill extra' : 'pill chapter';
     const chapterText = isModule ? q.moduleLabel : chapterLabel(q.chapter);
     const isSys = q.bank === 'sys';
-    const flags = (q.bank === 'orig' && ORIG_FLAGS[q.no] ? '<span class="pill warn">' + esc(ORIG_FLAGS[q.no]) + '</span>' : (isSys ? '<span class="pill phase">' + esc(q.paperLabel) + ' · 已核验</span>' + (q.dupOf ? '<span class="pill">同现有题</span>' : '') : (isAlg ? '<span class="pill">仿真题 · 非原题</span>' : (isLab ? '<span class="pill">基础变式</span>' : '')))) + (MUST_IDS.includes(q.id) ? '<span class="pill gold">准入必做</span>' : '');
+    const flags = (q.bank === 'orig' && ORIG_FLAGS[q.no] ? '<span class="pill warn">' + esc(ORIG_FLAGS[q.no]) + '</span>' : (isSys ? '<span class="pill phase">' + esc(q.paperLabel) + ' · 已核验</span>' + (isOrigDup(q) ? '<span class="pill">同题</span>' : '') : (isAlg ? '<span class="pill">仿真题 · 非原题</span>' : (isLab ? '<span class="pill">基础变式</span>' : '')))) + (MUST_IDS.includes(q.id) ? '<span class="pill gold">准入必做</span>' : '');
     const status = rec ? '<span class="status-badge ' + rec.result + '">' + (rec.result === 'right' ? '已做对' : '做错了') + '</span>' : '<span class="status-badge todo">未做</span>';
     const titlePrefix = q.bank === 'orig' ? '<b>第 ' + q.no + ' 题</b> · ' : (isSys ? '<b>' + esc(q.paperLabel) + '第 ' + q.no + ' 题</b> · ' : '');
     const sibQ = q.sibling ? QMAP.get(q.sibling) : null;
@@ -687,6 +724,7 @@
     if (!['new', 'orig', 'sys', 'alg', 'lab'].includes(tab)) tab = 'new';
     const isAlg = tab === 'alg';
     const isLab = tab === 'lab';
+    const isOrig = tab === 'orig';
     const isSys = tab === 'sys';
     const isMod = isAlg || isLab;
     const mods = isAlg ? ALG_MODULES : LAB_MODULES;
@@ -730,13 +768,13 @@
       return '<button class="chip' + (f.status === val ? ' active' : '') + '" type="button" data-action="set-status" data-tab="' + tab + '" data-value="' + val + '">' + label + '<span class="n">' + n + '</span></button>';
     }).join('');
 
-    const origNote = tab === 'orig'
-      ? '<details class="orig-note"><summary>原卷说明与特殊标记</summary><div class="orig-note-body"><p>' + esc(DATA.meta.origNote) + '</p></div></details>'
+    const origNote = isOrig
+      ? '<details class="orig-note"><summary>原卷 69 题说明：期末原卷 + 系统卷核验结论、重复题与特殊标记</summary><div class="orig-note-body"><p><b>期末原卷 30 题：</b>' + esc(DATA.meta.origNote) + '</p>' +
+        '<p><b>考试系统卷 39 题：</b>' + esc(SYS_NOTE) + '</p>' +
+        SYS_PAPERS.map(p => '<p><b>' + esc(p.title) + '：</b>' + esc(p.summary) + '</p>').join('') +
+        '<p><b>重复检查：</b>系统卷 39 题中 ' + origDupCount() + ' 道与期末原卷/本卷同题（16 道在来源中已标 dupOf，s2-15 与 s1-06 同题干），均已标“同题”并互链；原卷 Q9/Q23 代码相同，按原卷题号保留。点列表上方的「只看不重复」可隐藏 ' + origDupCount() + ' 道系统卷重复题，显示 ' + (ORIG_ALL.length - origDupCount()) + ' 道不重复题。</p></div></details>'
       : '';
-    const sysNote = isSys
-      ? '<details class="orig-note sys-note"><summary>系统卷来源、逐题核验结论与已知瑕疵（建议先看）</summary><div class="orig-note-body"><p>' + esc(SYS_NOTE) + '</p>' +
-        SYS_PAPERS.map(p => '<p><b>' + esc(p.title) + '：</b>' + esc(p.summary) + '</p>').join('') + '</div></details>'
-      : '';
+    const sysNote = '';
     const algNote = isAlg
       ? '<section class="ext-links"><div><b>真题入口（外部平台）</b><p>本站不复制版权题面；历年真题请到官方/题库平台做，再用下方仿真题补同类模板与代码。</p></div><div class="ext-btns"><a class="btn ghost small" target="_blank" rel="noopener" href="https://www.lanqiao.cn/">蓝桥云课 ↗</a><a class="btn ghost small" target="_blank" rel="noopener" href="https://www.dotcpp.com/">Dotcpp ↗</a><a class="btn ghost small" target="_blank" rel="noopener" href="https://www.luogu.com.cn/">洛谷 ↗</a></div></section>'
       : '';
@@ -752,25 +790,32 @@
       ? '算法题库（蓝桥 C/C++ 方向）：首批 ' + ALG_QS.length + ' 道原创仿真题，覆盖 ' + ALG_MODULES.length + ' 个模块；每题含题意、样例、思路、复杂度、C17 参考代码与易错点。题目为原创改写，不是往年原题；真题入口见下方外部平台。'
       : (isLab
         ? '基础综合（以题带学）：' + LAB_QS.length + ' 道原创变式，覆盖 ' + LAB_MODULES.length + ' 个模块；按翁恺/PTA/CS50 等公开基础题型重新命题，从输入输出、分支、循环、函数递归、指针，到数组/字符串、结构体、矩阵与 Debug 找错。不复制外部题面。'
-        : (isSys
-          ? '系统卷 39 题：用户上传的两套考试系统卷截图，逐题转录并核验答案，补写“核验结论 + 详细解析 + 易错点”。卷一 16 题、卷二 23 题，各 100 分；16 道与现有题库同题已互链，2 处原卷表述/作答瑕疵已标注。'
-          : '新题库按 47 个考点组组织，每组两题考法不同；蓝桥进阶 10 题只作选做拓展。原卷 30 题保留原题号与特殊标记。'));
-    const progressLabel = tab === 'new' ? '新题库进度' : (tab === 'orig' ? '原卷进度' : (isSys ? '系统卷进度' : (isAlg ? '算法题库进度' : '基础综合进度')));
-    const suffix = tab === 'new' ? '（核心 94 + 蓝桥进阶 10）' : (tab === 'orig' ? '（原卷 30）' : (isSys ? '（系统卷一 16 + 卷二 23）' : (isAlg ? '（原创仿真题 · 非往年原题）' : '（基础原创变式 · 以题带学）')));
+        : (isOrig
+          ? '原卷 69 题 = 期末原卷 30 题 + 考试系统卷 39 题（卷一 16 + 卷二 23，逐题核验）。期末卷保留原题号与特殊标记；系统卷补写“核验结论 + 详细解析 + 易错点”。经重复检查：系统卷有 ' + origDupCount() + ' 题与期末原卷/本卷同题（已互链），原卷 Q9/Q23 同代码按原卷保留；可用来源筛选或「只看不重复（' + (ORIG_ALL.length - origDupCount()) + ' 题）」快速去重。'
+          : '新题库按 47 个考点组组织，每组两题考法不同；蓝桥进阶 10 题只作选做拓展。原卷 69 题（期末 30 + 系统卷 39）见「原卷」段。'));
+    const progressLabel = tab === 'new' ? '新题库进度' : (tab === 'orig' ? '原卷进度（期末 30 + 系统卷 39）' : (isAlg ? '算法题库进度' : '基础综合进度'));
+    const suffix = tab === 'new' ? '（核心 94 + 蓝桥进阶 10）' : (tab === 'orig' ? '（原卷 30 + 系统卷 39）' : (isAlg ? '（原创仿真题 · 非往年原题）' : '（基础原创变式 · 以题带学）'));
     const foot = isAlg
       ? '算法题建议：先独立写代码或口述思路，再看参考代码自评；参考代码可复制到「代码演练场」用 Clang 真编译运行。错题自动进入错题本；真题请走外部平台。'
       : (isLab
         ? '基础综合题建议：先独立写代码再看参考代码自评；卡住时只回《基础衔接路线》/精讲卡查对应规则，不要重看长课。参考代码可复制到代码演练场或本机 Dev-C++/VS 编译运行。'
-        : (isSys
-          ? '系统卷由用户 2026-12-28 上传的考试系统截图转录；每题解析开头有「核验结论」，重复题已标注同现有题，两处原卷瑕疵（卷二 Q15 参考答案重复“函数”、卷二 Q3 D 项 x++=i 写法）已在解析中说明。'
+        : (isOrig
+          ? '原卷说明：系统卷由用户 2026-12-28 上传的考试系统截图转录，解析开头有「核验结论」；重复题已标“同题”并链接到现有题；已知瑕疵（卷二 Q15 参考答案重复“函数”、卷二 Q22 缺代码、卷二 Q3 D 项 x++=i 非左值）均在解析说明。做错自动进入错题本；每道题做完后可跳「同考点另一考法」。'
           : '提示：做错自动进入错题本；每道题做完后都能跳转到「同考点另一考法」，两题都过才算真正掌握。'));
 
+    const srcCounts = { all: list.length, orig: ORIG_QS.length, s1: SYS_QS.filter(q => q.paper === 1).length, s2: SYS_QS.filter(q => q.paper === 2).length };
+    const sourceHtml = isOrig
+      ? '<div class="chip-scroll source-chips" aria-label="按来源筛选原卷">' +
+        [['all', '全部 ' + srcCounts.all], ['orig', '期末原卷 ' + srcCounts.orig], ['s1', '系统卷一 ' + srcCounts.s1], ['s2', '系统卷二 ' + srcCounts.s2]].map(([v, l]) =>
+          '<button class="chip' + (f.source === v ? ' active' : '') + '" type="button" data-action="set-source" data-value="' + v + '">' + l + '</button>').join('') +
+        '<button class="chip dedup-chip' + (f.dedup ? ' active' : '') + '" type="button" data-action="toggle-dedup" aria-pressed="' + (f.dedup ? 'true' : 'false') + '">只看不重复 ' + (ORIG_ALL.length - origDupCount()) + '</button>' +
+        '</div>'
+      : '';
     return '<div class="view bank-shell">' +
       '<section class="page-head"><p class="eyebrow">题库</p><h1>练会，而不是看懂</h1><p class="lead">' + esc(lead) + '</p></section>' +
       '<nav class="segmented" aria-label="题库切换">' +
         '<a class="seg' + (tab === 'new' ? ' active' : '') + '" href="#/bank/new"><b>新题库</b><span>' + NEW_QS.length + ' 题</span></a>' +
-        '<a class="seg' + (tab === 'orig' ? ' active' : '') + '" href="#/bank/orig"><b>原卷</b><span>' + ORIG_QS.length + ' 题</span></a>' +
-        '<a class="seg' + (tab === 'sys' ? ' active' : '') + '" href="#/bank/sys"><b>系统卷</b><span>' + SYS_QS.length + ' 题</span></a>' +
+        '<a class="seg' + (tab === 'orig' ? ' active' : '') + '" href="#/bank/orig"><b>原卷</b><span>' + ORIG_ALL.length + ' 题</span></a>' +
         '<a class="seg' + (tab === 'alg' ? ' active' : '') + '" href="#/bank/alg"><b>算法</b><span>' + ALG_QS.length + ' 题</span></a>' +
         '<a class="seg' + (tab === 'lab' ? ' active' : '') + '" href="#/bank/lab"><b>基础</b><span>' + LAB_QS.length + ' 题</span></a>' +
       '</nav>' +
@@ -782,6 +827,7 @@
       origNote + sysNote + algNote + labNote +
       '<section class="filter-panel" aria-label="筛选题目">' +
         '<div class="search-box" style="margin:0 0 9px">' + I.search + '<input id="bank-search" type="search" data-bank="' + tab + '" autocomplete="off" placeholder="搜题目、选项、解析、考点（如：指针、static、qsort）" value="' + esc(f.q || '') + '" aria-label="搜索题目"><button class="search-clear" id="bank-clear" type="button" data-action="clear-bank-search" data-bank="' + tab + '" aria-label="清空搜索"' + (f.q ? '' : ' hidden') + '>×</button></div>' +
+        sourceHtml +
         '<div class="filter-row">' +
           '<label class="field">' + firstLabel + '<select data-filter="' + firstFilter + '" data-bank="' + tab + '">' + firstOpts.join('') + '</select></label>' +
           '<label class="field">题型<select data-filter="style" data-bank="' + tab + '">' + styleOpts.join('') + '</select></label>' +
@@ -1700,12 +1746,33 @@ printf("%d\n", fp(2, 3));   /* 5 */`,
     const explainHtml = q.explainHtml || esc(q.explain || '');
     const pitfallHtml = q.pitfall ? (q.pitfallHtml || esc(q.pitfall)) : '';
     const text = String(rawText || '').trim();
-    const explicit = ['why', 'step', 'trap', 'variant', 'topic', 'simpler', 'example', 'quiz'].includes(key);
+    const explicit = ['why', 'step', 'trap', 'variant', 'topic', 'simpler', 'example', 'quiz', 'mistake'].includes(key);
     const directKb = text ? askKbFind(text) : null;
     const directTopic = text ? askTopicFind(text) : null;
     const curKb = directKb || (ctx.kb ? LOCAL_KB.find(x => x.id === ctx.kb) : null);
     const curTopic = directTopic || (ctx.topic ? TMAP.get(ctx.topic) : null) || t0;
     const setQuestionCtx = () => { ctx.kb = ''; ctx.topic = q.topicCard || ''; };
+    if (key === 'mistake') {
+      setQuestionCtx();
+      const rec = state.answered[q.id] || null;
+      let mine = '';
+      if (rec) {
+        if (q.type === 'choice' && typeof rec.given === 'number') {
+          const chosen = 'ABCD'[rec.given] + '. ' + stripHtml((q.optionsHtml || [])[rec.given] || (q.options || [])[rec.given] || '');
+          mine = '<p class="ask-bridge"><b>你当时选了：</b>' + esc(chosen) + '</p>';
+        } else if (typeof rec.given === 'string' && rec.given.trim()) {
+          mine = '<p class="ask-bridge"><b>你当时填的是：</b>' + esc(rec.given) + '</p>';
+        }
+      }
+      const ans = askAnswerSummary(q);
+      const refBlock = q.type === 'self' && q.answerHtml ? '<div class="prose-sm"><b>参考答案：</b>' + q.answerHtml + '</div>' : '';
+      return '<p><b>错因复盘：先对答案，再找错在哪一步</b></p>' + mine + (ans || refBlock) +
+        '<div class="prose-sm"><b>正确思路：</b>' + explainHtml + '</div>' +
+        (pitfallHtml ? '<div class="prose-sm"><b>本题易错点：</b>' + pitfallHtml + '</div>' : '') +
+        (q.type === 'self' ? '<p class="ask-bridge"><b>补弱建议：</b>先遮住参考答案独立重做一遍；写完对照，重点检查变量初值、循环边界和输出格式。</p>' : '') +
+        (t0 ? '<p class="ask-bridge"><b>回到概念：</b>' + esc(t0.one) + '</p>' + askTopicLink(t0) : '') +
+        askFollowHtml(['step', 'trap', 'variant', 'quiz']);
+    }
     if (key === 'why') {
       setQuestionCtx();
       return askAnswerSummary(q) + '<p><b>依据：</b></p><div class="prose-sm">' + explainHtml + '</div>' +
@@ -1883,9 +1950,10 @@ printf("%d\n", fp(2, 3));   /* 5 */`,
   function askPanelHtml(q) {
     if (ui.ask.qid !== q.id) { ui.ask.qid = q.id; ui.ask.draft = ''; }
     const chips = [['why', '为什么是这个答案？'], ['step', '这一步怎么推出来的？'], ['trap', '最容易错在哪？'], ['variant', '换个考法会怎样？'], ['topic', '回看相关精讲卡']];
+    const isWrongQ = qResult(q.id) === 'wrong';
     return '<section class="panel ask-panel" id="ask-panel" data-qid="' + esc(q.id) + '">' +
       '<div class="ask-head"><div><h3>不懂就问：内置本地 AI 助教</h3><p>离线可用、不联网、不填 Key：点快捷问题或直接输入疑问；也可以说“考考我”出同考点小测。它只依据本题解析/答案/易错点、50 张精讲卡与内置 C 规则知识库作答，不编造；开放式问题可再用下面可选的「AI 追问」。</p></div><span class="pill chapter">本地 AI</span></div>' +
-      '<div class="ask-chips">' + chips.map(c => '<button class="chip ask-chip" type="button" data-action="ask-chip" data-key="' + c[0] + '">' + esc(c[1]) + '</button>').join('') + '</div>' +
+      '<div class="ask-chips">' + chips.map(c => '<button class="chip ask-chip" type="button" data-action="ask-chip" data-key="' + c[0] + '">' + esc(c[1]) + '</button>').join('') + (isWrongQ ? '<button class="chip ask-chip ask-miss" type="button" data-action="ask-chip" data-key="mistake">再问一次：我错在哪？</button>' : '') + '</div>' +
       '<div class="ask-log" id="ask-log" aria-live="polite">' + askLogHtml(q) + '</div>' +
       '<form class="ask-form" data-form="ask" data-id="' + esc(q.id) + '" autocomplete="off">' +
         '<input id="ask-input" type="text" placeholder="输入疑问，例如：i++ 和 ++i 有什么区别？ / 考考我 / 用大白话再讲一遍" value="' + esc(ui.ask.draft || '') + '" aria-label="本地 AI 追问内容">' +
@@ -1929,7 +1997,7 @@ printf("%d\n", fp(2, 3));   /* 5 */`,
     if (!key && !text) { toast('先输入你不懂的地方'); if (input) input.focus(); return; }
     const log = askLog(q.id);
     if (key) {
-      const labels = { why: '为什么是这个答案？', step: '这一步怎么推出来的？', trap: '最容易错在哪？', variant: '换个考法会怎样？', topic: '回看相关精讲卡', simpler: '用大白话再讲一遍', example: '举个例子', quiz: '考考我' };
+      const labels = { why: '为什么是这个答案？', step: '这一步怎么推出来的？', trap: '最容易错在哪？', variant: '换个考法会怎样？', topic: '回看相关精讲卡', simpler: '用大白话再讲一遍', example: '举个例子', quiz: '考考我', mistake: '再问一次：我错在哪？' };
       log.push({ role: 'you', text: labels[key] || key });
       log.push({ role: 'local', html: localAskHtml(q, key, '') });
     } else {
@@ -2906,10 +2974,82 @@ int main(void)
     const auto = ALL_QS.filter(q => q.type === 'choice' || q.type === 'fill');
     if (scope === 'all') return auto;
     if (scope === 'found') return auto.filter(q => q.bank === 'lab');
-    return auto.filter(q => (q.bank === 'new' && q.chapter !== 9) || q.bank === 'orig');
+    return auto.filter(q => (q.bank === 'new' && q.chapter !== 9) || q.bank === 'orig' || (q.bank === 'sys' && !isOrigDup(q)));
   }
   function paperCorePool() {
-    return ALL_QS.filter(q => (q.bank === 'new' && q.chapter !== 9) || q.bank === 'orig');
+    return ALL_QS.filter(q => (q.bank === 'new' && q.chapter !== 9) || q.bank === 'orig' || (q.bank === 'sys' && !isOrigDup(q)));
+  }
+  function chapterQuestions(ch) {
+    if (ch < 1 || ch > 8) return [];
+    return NEW_QS.filter(q => q.chapter === ch)
+      .concat(ORIG_QS.filter(q => q.chapter === ch), SYS_QS.filter(q => q.chapter === ch && !isOrigDup(q)));
+  }
+  function chapterStats() {
+    return [1, 2, 3, 4, 5, 6, 7, 8].map(ch => {
+      const pool = chapterQuestions(ch);
+      let right = 0, wrong = 0, done = 0;
+      pool.forEach(q => {
+        const r = qResult(q.id);
+        if (r === 'right') right++;
+        else if (r === 'wrong') wrong++;
+        if (r) done++;
+      });
+      const att = right + wrong;
+      return { ch: ch, label: chapterLabel(ch), total: pool.length, done: done, right: right, wrong: wrong, att: att, acc: att ? Math.round(right / att * 100) : null };
+    });
+  }
+  function weakChaptersAuto(n) {
+    const st = chapterStats();
+    const att = st.filter(x => x.att > 0).sort((a, b) => (a.acc - b.acc) || (b.wrong - a.wrong) || (a.att - b.att));
+    const pick = att.slice(0, n || 2).map(x => x.ch);
+    return pick.length ? pick : [1, 2];
+  }
+  function weakPickQuestions(cfg) {
+    let pool;
+    if (cfg.wrongOnly) {
+      pool = ALL_QS.filter(q => qResult(q.id) === 'wrong');
+    } else {
+      const chs = (cfg.chapters && cfg.chapters.length) ? cfg.chapters : [1, 2];
+      pool = [];
+      chs.forEach(ch => chapterQuestions(ch).forEach(q => { if (!pool.includes(q)) pool.push(q); }));
+    }
+    if (!pool.length) return [];
+    const prio = q => {
+      if (cfg.wrongOnly) return 0;
+      const r = qResult(q.id);
+      if (r === 'wrong') return 0;
+      if (!r) return 1;
+      return 2;
+    };
+    const rank = arr => shuffle(arr).sort((a, b) => prio(a) - prio(b));
+    const choices = rank(pool.filter(q => q.type === 'choice'));
+    const fills = rank(pool.filter(q => q.type === 'fill'));
+    const selfs = rank(pool.filter(q => q.type === 'self'));
+    const chosen = [];
+    const take = (arr, n) => arr.slice(0, n).forEach(q => { if (!chosen.includes(q)) chosen.push(q); });
+    take(choices, 6); take(fills, 2); take(selfs, 2);
+    if (chosen.length < 8) rank(pool.filter(q => !chosen.includes(q))).slice(0, 10 - chosen.length).forEach(q => chosen.push(q));
+    if (!chosen.length && pool.length) pool.slice(0, 10).forEach(q => chosen.push(q));
+    return chosen.slice(0, 12).map(q => q.id);
+  }
+  function startWeakPaper(spec) {
+    spec = String(spec || 'auto');
+    if (spec === 'wrong') {
+      const ids = weakPickQuestions({ wrongOnly: true });
+      if (!ids.length) { toast('错题本是空的，先做几题或做基础诊断'); return; }
+      startPaper({ mode: 'weak', wrongOnly: true, label: '错题重练（错题优先 · 共 ' + ids.length + ' 题）', minutes: 15 });
+      return;
+    }
+    let chs;
+    if (spec === 'auto') chs = weakChaptersAuto(2);
+    else chs = spec.split(',').map(Number).filter(x => x >= 1 && x <= 8);
+    if (!chs.length) chs = weakChaptersAuto(2);
+    const had = chapterStats().some(x => x.att > 0);
+    if (!weakPickQuestions({ chapters: chs }).length) { toast('这些章节暂无可用题目，换个章节试试'); return; }
+    const label = chs.length > 1
+      ? ('第 ' + chs.join('、') + ' 章 · ' + (spec === 'auto' ? (had ? '自动选最弱两章' : '先打基础两章') : '专项补弱'))
+      : ('第 ' + chs[0] + ' 章 · 专项补弱');
+    startPaper({ mode: 'weak', chapters: chs, label: label, minutes: 20 });
   }
   /* 标准仿真卷：严格按 2026-12-29 考试通知：15 单选×2 + 10 填空×1 + 5 程序分析×4 + 4 程序设计×10 = 100 分 */
   function standardPaperIds() {
@@ -2970,7 +3110,16 @@ int main(void)
       };
     }
     let paper;
-    if (c.mode === 'standard') {
+    if (c.mode === 'weak') {
+      const ids = weakPickQuestions(c);
+      if (!ids.length) { toast(c.wrongOnly ? '错题本是空的，先去做题或做基础诊断' : '这些章节暂无可用题目，换章节试试'); return; }
+      const minutes = Number(c.minutes) || (c.wrongOnly ? 15 : 20);
+      paper = {
+        phase: 'exam',
+        config: { mode: 'weak', wrongOnly: !!c.wrongOnly, chapters: c.chapters || [], label: c.label || '薄弱章节补弱卷', minutes: minutes },
+        ids: ids, answers: {}, deadline: Date.now() + minutes * 60000, startedAt: Date.now(), result: null, openReview: null
+      };
+    } else if (c.mode === 'standard') {
       const ids = standardPaperIds();
       if (ids.length < 34) { toast('题库核心题量不足（需要 15 单选 + 10 填空 + 5 读程序 + 4 编程）'); return; }
       const minutes = 120;
@@ -3087,25 +3236,26 @@ int main(void)
       ['4', '程序设计题', '每小题 10 分 · 共 40 分']
     ].map(x => '<div class="paper-bp"><b>' + x[0] + '</b><span>' + x[1] + '</span><small>' + x[2] + '</small></div>').join('');
     return '<div class="view">' +
-      '<section class="page-head"><p class="eyebrow">组卷模拟 · 期末冲刺</p><h1>期末仿真卷与自由组卷</h1><p class="lead">按班级考试通知的题型分值 1:1 生成标准仿真卷：<b>100 分 / 120 分钟</b>；也可以只用客观题快速刷一套。所有试卷都从现有题库抽题，逐题带考法、解析与得分。</p></section>' +
+      '<section class="page-head"><p class="eyebrow">组卷模拟 · 期末冲刺</p><h1>期末仿真卷与自由组卷</h1><p class="lead">按班级考试通知的题型分值 1:1 生成标准仿真卷：<b>100 分 / 120 分钟</b>；抽题池已整合原卷 69 题（期末 30 + 系统卷 39，系统卷自动去重），也可以只用客观题快速刷一套或去「薄弱章节」定向补弱。所有试卷逐题带考法、解析与得分。</p></section>' +
       '<section class="panel paper-std-panel"><h3>期末标准仿真卷 <span class="pill gold">100 分 · 120 分钟</span></h3>' +
       '<div class="paper-blueprint">' + bp + '</div>' +
-      '<p class="paper-note"><b>命题依据：</b>2026-12-29 09:00–11:00 高级语言程序设计考试通知（题型与分值 1:1）。从题库核心（新题 94 + 原卷 30）随机抽题；单选、填空交卷自动判分；程序分析、程序设计交卷后对照参考答案，点“满分 / 半分 / 0 分”自评，总分实时更新。每次重抽都会换题（程序设计从 4 道核心编程题中抽取）。</p>' +
-      '<div class="dx-actions"><button class="btn primary" type="button" data-action="paper-start-standard">开始期末标准仿真卷（100 分）</button><a class="btn accent" href="#/cram">一天极速备考</a><a class="btn ghost" href="#/note/quick">考前速查</a></div></section>' +
+      '<p class="paper-note"><b>命题依据：</b>2026-12-29 09:00–11:00 高级语言程序设计考试通知（题型与分值 1:1）。从题库核心（新题 94 + 期末原卷 30 + 系统卷去重 22，共 146 题）随机抽题；单选、填空交卷自动判分；程序分析、程序设计交卷后对照参考答案，点“满分 / 半分 / 0 分”自评，总分实时更新。每次重抽都会换题（程序设计从 4 道核心编程题中抽取）。</p>' +
+      '<div class="dx-actions"><button class="btn primary" type="button" data-action="paper-start-standard">开始期末标准仿真卷（100 分）</button><a class="btn accent" href="#/weak">薄弱章节补弱</a><a class="btn ghost" href="#/cram">一天极速备考</a><a class="btn ghost" href="#/note/quick">考前速查</a></div></section>' +
       '<section class="panel paper-config"><h3>自定义客观题快速卷</h3>' +
       '<div class="filter-row paper-config-row">' +
-        '<label class="field">范围<select id="paper-scope">' + opts([['core', '新题库核心 + 原卷（推荐）'], ['all', '全部题库客观题'], ['found', '基础综合 / 名校期末风格客观题']], c.scope) + '</select></label>' +
+        '<label class="field">范围<select id="paper-scope">' + opts([['core', '新题库核心 + 原卷 69（含系统卷去重，推荐）'], ['all', '全部题库客观题（含系统卷重复题）'], ['found', '基础综合 / 名校期末风格客观题']], c.scope) + '</select></label>' +
         '<label class="field">单选题数<select id="paper-choice">' + opts([[5, '5 题'], [10, '10 题'], [15, '15 题'], [20, '20 题']], c.choice) + '</select></label>' +
         '<label class="field">填空题数<select id="paper-fill">' + opts([[0, '0 题'], [3, '3 题'], [5, '5 题'], [8, '8 题']], c.fill) + '</select></label>' +
         '<label class="field">限时<select id="paper-time">' + opts([[15, '15 分钟'], [30, '30 分钟'], [45, '45 分钟'], [60, '60 分钟']], c.minutes) + '</select></label>' +
       '</div>' +
-      '<p class="paper-note">客观题计分：单选 2 分/题、填空 1 分/题；范围“基础综合 / 名校期末风格”客观题较少时会自动截为可用题数。所有试卷独立计分，不写入刷题进度、错题本与诊断。</p>' +
+      '<p class="paper-note">客观题计分：单选 2 分/题、填空 1 分/题；核心范围已整合原卷 69 题（期末 30 + 系统卷 39，自动排除系统卷 17 道重复题，用 52 道不重复原卷）；“基础综合 / 名校期末风格”客观题较少时会自动截为可用题数。所有试卷独立计分，不写入刷题进度、错题本与诊断。</p>' +
       '<div class="dx-actions"><button class="btn primary" type="button" data-action="paper-start">开始客观题组卷</button><a class="btn ghost" href="#/bank/new">先去题库</a></div></section>' +
       '<p class="footer-note">组卷可反复使用：交卷后点“按同配置再来一套”会重新随机抽题；每次结果只保存在当前会话。</p>' +
     '</div>';
   }
   function viewPaperExam() {
     const cfg = ui.paper.config || {};
+    const isWeak = cfg.mode === 'weak';
     const mode = cfg.mode === 'standard' ? 'standard' : 'objective';
     const ids = ui.paper.ids || [];
     const qs = ids.map(id => QMAP.get(id)).filter(Boolean);
@@ -3119,7 +3269,7 @@ int main(void)
       const ans = ui.paper.answers[q.id];
       const pts = paperPointsOf(q, mode);
       const sec = paperSectionOf(q);
-      const meta = q.bank === 'orig' ? ('原卷 · 第 ' + q.no + ' 题') : (q.bank === 'new' ? ('新题库 · ' + chapterLabel(q.chapter)) : (q.moduleLabel || '题库'));
+      const meta = q.bank === 'orig' ? ('原卷 · 第 ' + q.no + ' 题') : (q.bank === 'new' ? ('新题库 · ' + chapterLabel(q.chapter)) : (q.bank === 'sys' ? ('系统卷 · ' + q.paperLabel + '第 ' + q.no + ' 题') : (q.moduleLabel || '题库')));
       let body = '<div class="q-stem">' + (q.stemHtml || esc(q.stem || '')) + '</div>';
       if (q.type === 'choice') {
         body += '<div class="options" style="margin-top:10px" role="radiogroup" aria-label="第 ' + num + ' 题选项">' + (q.options || []).map((o, i) =>
@@ -3141,16 +3291,18 @@ int main(void)
       return '<h2 class="paper-sec-title" data-paper-section="' + g.key + '">' + sectionTitle[g.key] + '（' + unit + ' ' + unitPts + ' 分，共 ' + total + ' 分）</h2>' +
         g.qs.map((q, i) => qHtml(q, i + 1)).join('');
     }).join('');
-    const title = mode === 'standard' ? '期末标准仿真卷' : '客观题模拟卷';
-    const lead = mode === 'standard'
+    const title = isWeak ? '薄弱章节补弱卷' : (mode === 'standard' ? '期末标准仿真卷' : '客观题模拟卷');
+    const lead = isWeak
+      ? '共 ' + qs.length + ' 题 · 满分 ' + totalPts + ' 分 · 限时 ' + cfg.minutes + ' 分钟 · ' + (cfg.label || '针对薄弱章节/错题') + '。优先抽错题与未做题；单选/填空自动判分，读程序/编程交卷后对照参考答案自评。'
+      : (mode === 'standard'
       ? '满分 100 分 · 限时 120 分钟 · 按考试通知 1:1 组卷：15 单选 + 10 填空 + 5 程序分析 + 4 程序设计。客观题自动判分；程序分析与程序设计交卷后对照参考答案自评。'
-      : '共 ' + qs.length + ' 题（单选 ' + choiceN + ' + 填空 ' + fillN + '）· 满分 ' + totalPts + ' 分；交卷自动判分。只考客观题，读程序/编程题请用“期末标准仿真卷”或回题库自评。';
+      : '共 ' + qs.length + ' 题（单选 ' + choiceN + ' + 填空 ' + fillN + '）· 满分 ' + totalPts + ' 分；交卷自动判分。只考客观题，读程序/编程题请用“期末标准仿真卷”或回题库自评。');
     return '<div class="view paper-view">' +
-      '<section class="page-head"><p class="eyebrow">' + (mode === 'standard' ? '期末标准仿真卷 · 限时 120 分钟' : '客观题模拟卷 · 限时 ' + cfg.minutes + ' 分钟') + '</p><h1>' + title + '</h1><p class="lead">' + lead + '</p></section>' +
+      '<section class="page-head"><p class="eyebrow">' + (isWeak ? '薄弱补弱卷 · 限时 ' + cfg.minutes + ' 分钟' : (mode === 'standard' ? '期末标准仿真卷 · 限时 120 分钟' : '客观题模拟卷 · 限时 ' + cfg.minutes + ' 分钟')) + '</p><h1>' + title + '</h1><p class="lead">' + lead + '</p></section>' +
       '<div class="paper-bar"><span id="paper-timer" class="dx-timer" role="timer">剩余 --:--</span><span class="paper-progress">已答 <b id="paper-answered">' + paperAnsweredCount() + '</b> / ' + qs.length + '</span></div>' +
-      '<p class="paper-note paper-score-rule">计分：' + (mode === 'standard' ? '单选 2 分/题 · 填空 1 分/空 · 程序分析 4 分/题 · 程序设计 10 分/题 · 满分 100 分' : '单选 2 分/题 · 填空 1 分/空 · 满分 ' + totalPts + ' 分') + '。中途可离开，试卷保留；交卷前不显示答案。</p>' +
+      '<p class="paper-note paper-score-rule">计分：' + (mode === 'standard' ? '单选 2 分/题 · 填空 1 分/空 · 程序分析 4 分/题 · 程序设计 10 分/题 · 满分 100 分' : (isWeak ? '单选 2 分/题 · 填空 1 分/空 · 读程序/编程 4 分/题 · 满分 ' + totalPts + ' 分' : '单选 2 分/题 · 填空 1 分/空 · 满分 ' + totalPts + ' 分')) + '。中途可离开，试卷保留；交卷前不显示答案。</p>' +
       sectionsHtml +
-      '<div class="paper-submit-wrap"><button class="btn primary wide" type="button" data-action="paper-submit">' + (mode === 'standard' ? '交卷：自动判客观题 + 主观题自评' : '交卷并查看成绩') + '</button></div>' +
+      '<div class="paper-submit-wrap"><button class="btn primary wide" type="button" data-action="paper-submit">' + ((mode === 'standard' || isWeak) ? '交卷：自动判客观题 + 主观题自评' : '交卷并查看成绩') + '</button></div>' +
       '<p class="footer-note">交卷前不会显示对错；交卷后给出总分、用时与逐题解析。未作答按错/0 分处理；程序分析/程序设计可自评满分、半分或 0 分。</p>' +
     '</div>';
   }
@@ -3158,6 +3310,7 @@ int main(void)
     const r = ui.paper.result;
     if (!r) return viewPaperConfig();
     recalcPaperResult(r);
+    const isWeak = !!(ui.paper.config && ui.paper.config.mode === 'weak');
     const mode = (ui.paper.config && ui.paper.config.mode) || 'objective';
     const mins = Math.floor(r.spent / 60), secs = r.spent % 60;
     let advice;
@@ -3182,7 +3335,7 @@ int main(void)
       let rightText = '';
       if (q.type === 'choice') rightText = 'ABCD'[q.answer_index] + '. ' + stripHtml((q.optionsHtml || [])[q.answer_index] || '');
       else if (q.type === 'fill') rightText = stripHtml(q.answerHtml || q.answer || '') || ((q.accepted || [])[0] || '');
-      const tag = q.bank === 'orig' ? '原卷第 ' + q.no + ' 题' : (q.bank === 'new' ? chapterLabel(q.chapter) : (q.moduleLabel || '题库'));
+      const tag = q.bank === 'orig' ? '原卷第 ' + q.no + ' 题' : (q.bank === 'new' ? chapterLabel(q.chapter) : (q.bank === 'sys' ? ('系统卷' + q.paperLabel + '第 ' + q.no + ' 题') : (q.moduleLabel || '题库')));
       let scoreBtns = '';
       if (isSelf) {
         const active = w => {
@@ -3210,14 +3363,111 @@ int main(void)
     const breakdown = '<div class="paper-breakdown"><span>客观题 <b>' + r.objectiveEarned + ' / ' + r.objectiveMax + '</b></span>' +
       (r.selfMax ? '<span>主观题 <b>' + r.selfEarned + ' / ' + r.selfMax + '</b></span><span>待自评 <b>' + r.pending + '</b> 题</span>' : '') +
       '<span>满分 <b>' + r.maxScore + '</b> 分</span></div>';
-    const retryLabel = mode === 'standard' ? '按同蓝图再抽一套' : '按同配置再来一套';
+    const retryLabel = isWeak ? '再抽一套补弱卷' : (mode === 'standard' ? '按同蓝图再抽一套' : '按同配置再来一套');
+    const weakActions = isWeak
+      ? '<div class="dx-actions"><button class="btn primary" type="button" data-action="paper-retry">' + retryLabel + '</button><a class="btn ghost" href="#/weak">换薄弱章节</a><a class="btn ghost" href="#/me">看错题本</a><a class="btn ghost" href="#/cram">一天极速备考</a></div>'
+      : '<div class="dx-actions"><button class="btn primary" type="button" data-action="paper-retry">' + retryLabel + '</button><button class="btn ghost" type="button" data-action="paper-config">重新设置</button><a class="btn ghost" href="#/cram">一天极速备考</a><a class="btn ghost" href="#/bank/new">去题库</a></div>';
     return '<div class="view">' +
-      '<section class="page-head"><p class="eyebrow">' + (mode === 'standard' ? '期末标准仿真卷 · 成绩单' : '组卷成绩') + '</p><h1>' + (mode === 'standard' ? '标准卷结果' : '模拟卷结果') + '</h1><p class="lead">共 ' + r.review.length + ' 题 · 用时 ' + mins + ' 分 ' + secs + ' 秒 · 满分 ' + r.maxScore + ' 分 · ' + (mode === 'standard' ? '客观题自动判分 + 主观题自评' : '自动判分，未答按错') + '</p></section>' +
+      '<section class="page-head"><p class="eyebrow">' + (isWeak ? '薄弱章节补弱卷 · 成绩单' : (mode === 'standard' ? '期末标准仿真卷 · 成绩单' : '组卷成绩')) + '</p><h1>' + (isWeak ? '补弱卷结果' : (mode === 'standard' ? '标准卷结果' : '模拟卷结果')) + '</h1><p class="lead">共 ' + r.review.length + ' 题 · 用时 ' + mins + ' 分 ' + secs + ' 秒 · 满分 ' + r.maxScore + ' 分 · ' + ((mode === 'standard' || isWeak) ? '客观题自动判分 + 主观题自评' : '自动判分，未答按错') + '</p></section>' +
       '<section class="panel dx-summary"><div class="dx-score"><b>' + r.earned + '</b><span>/ ' + r.maxScore + '</span><i>' + r.pct + '%</i></div><div><h2>整体建议</h2><p>' + esc(advice) + '</p>' + breakdown + '</div></section>' +
-      '<div class="dx-actions"><button class="btn primary" type="button" data-action="paper-retry">' + retryLabel + '</button><button class="btn ghost" type="button" data-action="paper-config">重新设置</button><a class="btn ghost" href="#/cram">一天极速备考</a><a class="btn ghost" href="#/bank/new">去题库</a></div>' +
+      weakActions +
       (r.pending > 0 ? '<p class="paper-pending-tip">还有 <b>' + r.pending + '</b> 道主观题待自评：点开对应题目 → 对照参考答案 → 点“满分 / 半分 / 0 分”。</p>' : '') +
       '<h2 class="sec-title">逐题解析 <span class="count">点开看考法、答案与解析</span></h2><div class="dx-review">' + items + '</div>' +
       '<p class="footer-note">组卷结果只保存在当前会话，不写入刷题进度与错题本；想长期复习可把错题补进错题本或题目笔记。程序设计题建议在纸上手写后再对照参考代码。</p>' +
+    '</div>';
+  }
+  function viewWeak() {
+    const cs = chapterStats();
+    const att = cs.filter(x => x.att > 0).sort((a, b) => (a.acc - b.acc) || (b.wrong - a.wrong) || (a.ch - b.ch));
+    const ranked = att.concat(cs.filter(x => !x.att).sort((a, b) => a.ch - b.ch));
+    const weakest = att[0] || null;
+    const weak2 = weakChaptersAuto(2);
+    const wrongN = ALL_QS.filter(q => qResult(q.id) === 'wrong').length;
+    const rows = ranked.map(sp => {
+      const accTxt = sp.acc == null ? '未练' : sp.acc + '%';
+      const barW = sp.acc == null ? 0 : sp.acc;
+      const chWrong = chapterQuestions(sp.ch).filter(q => qResult(q.id) === 'wrong');
+      const short = CMAP.get(sp.ch) ? CMAP.get(sp.ch).short : '';
+      return '<section class="panel weak-row">' +
+        '<div class="weak-head"><div><b>' + sp.label + ' · ' + esc(short) + '</b><small>已做 ' + sp.done + ' / ' + sp.total + ' · 对 ' + sp.right + ' · 错 ' + sp.wrong + '</small></div><span class="weak-acc' + (sp.acc != null && sp.acc < 60 ? ' low' : '') + '">' + accTxt + '</span></div>' +
+        '<div class="bar"><i style="width:' + barW + '%"></i></div>' +
+        '<div class="weak-actions"><button class="btn primary small" type="button" data-action="weak-start" data-ch="' + sp.ch + '">' + (sp.att ? '补弱第 ' + sp.ch + ' 章' : '练第 ' + sp.ch + ' 章') + '</button>' +
+        (chWrong.length ? '<a class="btn ghost small" href="#/q/' + esc(chWrong[0].id) + '">看错题（' + chWrong.length + '）</a>' : '') +
+        '<a class="btn ghost small" href="#/note/ch' + sp.ch + '">看讲义</a><a class="btn ghost small" href="#/cards">闪卡</a></div></section>';
+    }).join('');
+    return '<div class="view weak-view">' +
+      '<section class="page-head"><p class="eyebrow">按练习记录自动诊断</p><h1>薄弱章节 · 一键补弱</h1><p class="lead">按你已做题目的正确率排序（新题核心 + 期末原卷 + 系统卷去重题，共 8 章）。点章节直接生成补弱小卷：6 单选 + 2 填空 + 2 主观，优先错题与未做题，限时 20 分钟；交卷后逐题解析、主观题可自评。</p></section>' +
+      '<section class="panel weak-hero"><div class="progress-top"><div class="pt-main"><b>' + (weakest ? ('当前最弱：' + weakest.label + ' · 正确率 ' + weakest.acc + '%') : '还没有足够的练习记录') + '</b><small>' + (weakest ? ('自动选最弱两章：' + weak2.map(x => '第' + x + '章').join('、') + ' · 错题本 ' + wrongN + ' 题') : ('先做基础诊断或原卷 69 题摸底；也可以直接按第 1、2 章开始补弱 · 错题本 ' + wrongN + ' 题')) + '</small></div></div>' +
+      '<div class="dx-actions"><button class="btn primary" type="button" data-action="weak-start" data-ch="auto">一键补弱（最弱两章 · 最多 12 题 / 20 分钟）</button>' +
+      '<button class="btn accent" type="button" data-action="weak-start" data-ch="wrong"' + (wrongN ? '' : ' disabled') + '>错题一键重练（' + wrongN + ' 题）</button>' +
+      '<a class="btn ghost" href="#/diagnose">做基础诊断</a><a class="btn ghost" href="#/cards">' + LOCAL_KB.length + ' 条速记闪卡</a></div></section>' +
+      '<h2 class="sec-title">8 章掌握度 <span class="count">最弱在前 · 未练在后</span></h2><div class="weak-grid">' + rows + '</div>' +
+      '<p class="footer-note">补弱卷只保存在当前会话，不写入刷题进度与错题本；做完后回“错题本 / 精讲卡 / 闪卡”继续补弱。统计口径：新题核心 94 + 期末原卷 30 + 系统卷去重 22（不含蓝桥进阶、算法、基础综合）。</p>' +
+    '</div>';
+  }
+  function flashKnownIds() {
+    const valid = new Set(LOCAL_KB.map(e => e.id));
+    return new Set((state.flash || []).filter(id => valid.has(id)));
+  }
+  function flashDeck() {
+    const byId = new Map(LOCAL_KB.map(e => [e.id, e]));
+    if (!ui.flash.order || !ui.flash.order.length) ui.flash.order = LOCAL_KB.map(e => e.id);
+    const deck = ui.flash.order.map(id => byId.get(id)).filter(Boolean);
+    return deck.length ? deck : LOCAL_KB.slice();
+  }
+  function flashAdvance(skipKnown) {
+    const deck = flashDeck();
+    if (!deck.length) return;
+    const known = flashKnownIds();
+    const idx = Math.max(0, Math.min(deck.length - 1, ui.flash.idx || 0));
+    let next = idx;
+    for (let step = 1; step <= deck.length; step++) {
+      const ni = (idx + step) % deck.length;
+      if (!skipKnown || !known.has(deck[ni].id)) { next = ni; break; }
+    }
+    ui.flash.idx = next;
+    ui.flash.flipped = false;
+  }
+  function viewFlash() {
+    const deck = flashDeck();
+    const known = flashKnownIds();
+    const total = deck.length, knownN = deck.filter(e => known.has(e.id)).length;
+    if (knownN >= total) {
+      return '<div class="view flash-view">' +
+        '<section class="page-head"><p class="eyebrow">考前速记 · 5 分钟</p><h1>规则闪卡</h1><p class="lead">' + total + ' 条高频规则：先自己回忆，再翻面看定义 / 代码 / 易错点；点“会了”记录，下次优先考不会的。</p></section>' +
+        '<section class="panel flash-done"><b>' + total + ' 条规则已全部标记「会了」</b><p>考前想再快速过一遍，可以清空熟练标记重新打乱抽考；也可以直接去「一天极速备考」做标准卷。</p><div class="dx-actions"><button class="btn primary" type="button" data-action="flash-reset">清空标记，再来一轮</button><a class="btn ghost" href="#/cram">一天极速备考</a><a class="btn ghost" href="#/weak">薄弱章节补弱</a></div></section></div>';
+    }
+    let idx = Math.max(0, Math.min(deck.length - 1, ui.flash.idx || 0));
+    if (known.has(deck[idx].id)) {
+      for (let step = 0; step < deck.length; step++) {
+        const ni = (idx + step) % deck.length;
+        if (!known.has(deck[ni].id)) { idx = ni; break; }
+      }
+      ui.flash.idx = idx;
+      ui.flash.flipped = false;
+    }
+    const e = deck[idx];
+    const t = e.topic ? TMAP.get(e.topic) : null;
+    const flipped = !!ui.flash.flipped;
+    const pct = total ? Math.round(knownN / total * 100) : 0;
+    const back = flipped
+      ? '<div class="flash-back"><div class="prose-sm"><p>' + esc(e.def) + '</p></div>' +
+        (e.simple ? '<p class="ask-bridge"><b>大白话：</b>' + esc(e.simple) + '</p>' : '') +
+        (e.code ? '<pre class="code" data-lang="c"><code>' + esc(e.code) + '</code></pre>' : '') +
+        (e.trap ? '<p class="ask-bridge"><b>易错：</b>' + esc(e.trap) + '</p>' : '') +
+        (t ? '<p><a class="text-btn" href="#/topic/' + esc(t.id) + '">打开精讲卡：' + esc(t.title) + ' →</a></p>' : '') + '</div>'
+      : '<p class="flash-prompt">先别翻面：用自己的话说出它的定义、关键规则和最易错的一点，再对照答案。</p>';
+    return '<div class="view flash-view">' +
+      '<section class="page-head"><p class="eyebrow">考前速记 · 约 5 分钟</p><h1>规则闪卡</h1><p class="lead">' + total + ' 条高频规则（来自内置 C 规则知识库）：先回忆，再翻面看定义 / 最小代码 / 易错点；点“会了”记录，下次优先考不会的。</p></section>' +
+      '<section class="panel progress-panel" style="margin-top:0"><div class="progress-top"><div class="pt-main"><b>已会 ' + knownN + ' / ' + total + '</b><small>不会的会优先出现；熟练标记保存在本机，导出学习记录时一并合并</small></div><div class="progress-num">' + pct + '<small>%</small></div></div><div class="bar"><i style="width:' + pct + '%"></i></div></section>' +
+      '<section class="panel flash-card"><div class="flash-meta"><span class="pill chapter">第 ' + (idx + 1) + ' / ' + total + ' 张</span><span>' + (flipped ? '答案面' : '题目面') + '</span></div>' +
+      '<h2>' + esc(e.title) + '</h2>' + back +
+      '<div class="flash-actions"><button class="btn ghost small" type="button" data-action="flash-move" data-dir="-1">← 上一张</button>' +
+      (!flipped
+        ? '<button class="btn primary" type="button" data-action="flash-flip">翻面看答案</button>'
+        : '<button class="btn primary small" type="button" data-action="flash-known">会了 ✓</button><button class="btn accent small" type="button" data-action="flash-again">再看一次</button>') +
+      '<button class="btn ghost small" type="button" data-action="flash-move" data-dir="1">下一张 →</button></div></section>' +
+      '<div class="dx-actions"><button class="btn ghost small" type="button" data-action="flash-shuffle">打乱顺序重抽</button><button class="btn ghost small" type="button" data-action="flash-reset">清空熟练标记</button><a class="btn ghost small" href="#/cram">一天极速备考</a></div>' +
     '</div>';
   }
   function cramRemainText() {
@@ -3291,8 +3541,9 @@ int main(void)
         '<a class="cram-link" href="#/must"><b>准入必做 ' + mustDone + ' / ' + MUST_QS.length + '</b><span>高频基础清单，优先补未做</span></a>' +
         '<a class="cram-link" href="#/me"><b>错题本 ' + wrongN + ' 题</b><span>清错题，回看解析与精讲卡</span></a>' +
         '<a class="cram-link" href="#/review"><b>今日复习 ' + dueQuestions().length + ' 题</b><span>间隔复习到期题</span></a>' +
-        '<a class="cram-link" href="#/bank/orig"><b>原卷 30 题</b><span>按考试题型再刷一遍</span></a>' +
-        '<a class="cram-link sys" href="#/bank/sys"><b>系统卷 39 题 · 已核验</b><span>两套考试系统卷，逐题核验 + 详细解析</span></a>' +
+        '<a class="cram-link" href="#/bank/orig"><b>原卷 69 题 · 含系统卷 39</b><span>期末原卷 30 + 系统卷 39（已核验，可只看不重复 52 题）</span></a>' +
+        '<a class="cram-link" href="#/weak"><b>薄弱章节 · 一键补弱</b><span>自动找最弱两章/错题，生成补弱卷</span></a>' +
+        '<a class="cram-link" href="#/cards"><b>考前速记闪卡 ' + LOCAL_KB.length + ' 条</b><span>5 分钟回忆定义/代码/易错点</span></a>' +
         '<a class="cram-link" href="#/paper"><b>自由组卷</b><span>换题量、换范围继续练</span></a>' +
         '<a class="cram-link" href="#/lab"><b>代码演练场</b><span>Clang 真编译验证手写代码</span></a>' +
       '</div>' +
@@ -3339,12 +3590,16 @@ int main(void)
       const title = qShortLine(q, 65);
       const btn = mode === 'fav'
         ? '<button class="mini-btn" type="button" data-action="unfav" data-id="' + esc(q.id) + '">取消收藏</button>'
-        : '<button class="mini-btn" type="button" data-action="redo" data-id="' + esc(q.id) + '">重做</button>';
+        : '<button class="mini-btn" type="button" data-action="ask-wrong" data-id="' + esc(q.id) + '">问错因</button><button class="mini-btn" type="button" data-action="redo" data-id="' + esc(q.id) + '">重做</button>';
       return '<div class="me-row"><button class="me-main" type="button" data-go="q/' + esc(q.id) + '"><span class="pill ' + ((q.bank === 'orig' || q.bank === 'sys') ? 'style' : 'chapter') + '">' + esc(tag) + '</span><span class="me-title">' + esc(title) + '</span></button>' + btn + '</div>';
     }).join('') : '<p class="empty-mini">' + (mode === 'fav' ? '还没有收藏题目。做题时点「收藏」按钮，本就会出现在这里。' : '错题本是空的——继续做新题，或把不熟的题自评进错题本。') + '</p>';
 
     const dg = state.diagnose;
     const dov = dg ? dxOverview(dg) : null;
+    const wcs = chapterStats();
+    const watt = wcs.filter(x => x.att > 0).sort((a, b) => (a.acc - b.acc) || (b.wrong - a.wrong));
+    const w1 = watt[0] || null;
+    const weakPanel = '<h2 class="sec-title">薄弱章节 · 一键补弱</h2><section class="panel weak-teaser"><div class="progress-top"><div class="pt-main"><b>' + (w1 ? ('当前最弱：' + w1.label + ' · 正确率 ' + w1.acc + '%') : '还没足够的练习记录') + '</b><small>按正确率找最弱两章 / 错题一键生成补弱卷（最多 12 题）</small></div><a class="btn primary small" href="#/weak">查看 / 补弱 →</a></div></section>';
     const dxPanel = dov
       ? '<section class="panel dx-last"><div class="progress-top"><div class="pt-main"><b>最近基础诊断：' + dov.correct + ' / ' + dov.total + '</b><small>' + esc(dg.date || '') + ' · ' + (dov.weak.length ? '待补：' + dov.weak.map(s => '第' + s.ch + '章').join('、') : '8 章全部掌握') + '</small></div><div class="progress-num">' + Math.round(dov.correct / dov.total * 100) + '<small>%</small></div></div><div class="dx-actions"><button class="btn ghost small" type="button" data-action="dx-view-last">查看报告</button><button class="btn primary small" type="button" data-action="dx-start">重新诊断</button></div></section>'
       : '<section class="panel dx-last"><div class="progress-top"><div class="pt-main"><b>还没做过基础诊断</b><small>16 题覆盖 8 章，约 6 分钟；自动生成章节弱项报告</small></div><button class="btn primary small" type="button" data-action="dx-start">开始诊断</button></div></section>';
@@ -3352,8 +3607,7 @@ int main(void)
     const masters = [
       ['新题库 · 核心 94', doneOf(core), core.length, '#/bank/new'],
       ['新题库 · 蓝桥进阶 10', doneOf(extra), extra.length, '#/bank/new'],
-      ['原卷 30 题', doneOf(ORIG_QS), ORIG_QS.length, '#/bank/orig'],
-      ['系统卷 ' + SYS_QS.length + ' 题（已核验）', doneOf(SYS_QS), SYS_QS.length, '#/bank/sys'],
+      ['原卷 ' + ORIG_ALL.length + ' 题（期末 30 + 系统卷 39）', doneOf(ORIG_ALL), ORIG_ALL.length, '#/bank/orig'],
       ['算法题库（原创仿真题）', doneOf(ALG_QS), ALG_QS.length, '#/bank/alg'],
       ['基础综合题库', doneOf(LAB_QS), LAB_QS.length, '#/bank/lab'],
       ['精讲卡 50 张', st.topicsRead, TOPICS.length, '#/topics'],
@@ -3371,7 +3625,7 @@ int main(void)
         '<div class="stat-card accent"><b>' + st.wrong + '</b><span>错题本</span><small>点错题可重做</small></div>' +
         '<div class="stat-card"><b>' + st.fav + '</b><span>收藏</span><small>精讲已读 ' + st.topicsRead + ' · 讲义已读 ' + st.notesRead + '</small></div>' +
       '</div>' +
-      dxPanel +
+      dxPanel + weakPanel +
       '<h2 class="sec-title">准入必做清单 <span class="count">' + MUST_QS.filter(q => state.answered[q.id]).length + ' / ' + MUST_QS.length + '</span></h2>' +
       '<section class="panel dx-last"><div class="progress-top"><div class="pt-main"><b>名校课程 / 实验室准入 · ' + MUST_QS.length + ' 题</b><small>基础、指针、结构体、矩阵、Debug、核心算法；做完去基础诊断限时复测</small></div><a class="btn ghost small" href="#/must">查看清单 →</a></div><div class="bar" style="margin:10px 0 0"><i style="width:' + (MUST_QS.length ? Math.round(MUST_QS.filter(q => state.answered[q.id]).length / MUST_QS.length * 100) : 0) + '%"></i></div></section>' +
       '<h2 class="sec-title">间隔复习</h2>' +
@@ -3465,9 +3719,15 @@ int main(void)
     if (action === 'set-status') {
       filters[btn.getAttribute('data-tab') || 'new'].status = btn.getAttribute('data-value') || 'all';
       render(true);
+    } else if (action === 'set-source') {
+      filters.orig.source = btn.getAttribute('data-value') || 'all';
+      render(true);
+    } else if (action === 'toggle-dedup') {
+      filters.orig.dedup = !filters.orig.dedup;
+      render(true);
     } else if (action === 'clear-filters') {
       const tab = btn.getAttribute('data-tab') || 'new';
-      filters[tab] = (tab === 'alg' || tab === 'lab') ? { module: 'all', style: 'all', status: 'all', q: '' } : { chapter: 'all', style: 'all', status: 'all', q: '' };
+      filters[tab] = (tab === 'alg' || tab === 'lab') ? { module: 'all', style: 'all', status: 'all', q: '' } : { chapter: 'all', style: 'all', status: 'all', q: '', source: 'all', dedup: false };
       render(true);
     } else if (action === 'submit-choice') {
       submitChoice();
@@ -3583,6 +3843,35 @@ int main(void)
       startPaper();
     } else if (action === 'paper-start-standard') {
       startPaper({ mode: 'standard' });
+    } else if (action === 'weak-start') {
+      startWeakPaper(btn.getAttribute('data-ch') || 'auto');
+    } else if (action === 'ask-wrong') {
+      const id = btn.getAttribute('data-id') || '';
+      if (!QMAP.has(id)) return;
+      ui.ask.pending = { id: id, key: 'mistake' };
+      go('q/' + id);
+    } else if (action === 'flash-flip') {
+      ui.flash.flipped = true; render(true);
+    } else if (action === 'flash-known') {
+      const deck = flashDeck(); const cur = deck[Math.max(0, Math.min(deck.length - 1, ui.flash.idx || 0))];
+      if (cur) {
+        if (!Array.isArray(state.flash)) state.flash = [];
+        if (!state.flash.includes(cur.id)) state.flash.push(cur.id);
+        saveState(); flashAdvance(true); render(true); toast('已标记会了：' + cur.title);
+      }
+    } else if (action === 'flash-again') {
+      flashAdvance(false); render(true);
+    } else if (action === 'flash-move') {
+      const deck = flashDeck(); if (!deck.length) return;
+      const dir = Number(btn.getAttribute('data-dir')) < 0 ? -1 : 1;
+      ui.flash.idx = ((Math.max(0, ui.flash.idx || 0) + dir) % deck.length + deck.length) % deck.length;
+      ui.flash.flipped = false; render(true);
+    } else if (action === 'flash-shuffle') {
+      ui.flash.order = shuffle(LOCAL_KB.map(e => e.id)); ui.flash.idx = 0; ui.flash.flipped = false; render(true); toast('已打乱闪卡顺序');
+    } else if (action === 'flash-reset') {
+      state.flash = []; saveState(); ui.flash.idx = 0; ui.flash.flipped = false; render(true); toast('已清空闪卡熟练标记');
+    } else if (action === 'sw-reload') {
+      doSwReload();
     } else if (action === 'paper-self-score') {
       if (!ui.paper || ui.paper.phase !== 'result' || !ui.paper.result) return;
       const id = btn.getAttribute('data-id') || '';
@@ -3602,6 +3891,7 @@ int main(void)
     } else if (action === 'paper-config') {
       const cfg = (ui.paper && ui.paper.config) || { scope: 'core', choice: 10, fill: 5, minutes: 30 };
       stopPaperTimer();
+      if (cfg.mode === 'weak') { ui.paper = { phase: 'config', config: { scope: 'core', choice: 10, fill: 5, minutes: 30 }, ids: [], answers: {}, deadline: 0, startedAt: 0, result: null }; go('weak'); return; }
       ui.paper = { phase: 'config', config: cfg, ids: [], answers: {}, deadline: 0, startedAt: 0, result: null };
       render();
     } else if (action === 'lab-engine') {
@@ -3838,6 +4128,31 @@ int main(void)
     }
   });
 
+  function swUpdateCardHtml() {
+    return '<section class="panel sw-update-card" id="sw-update-card"><div class="progress-top"><div class="pt-main"><b>发现新版本 · 新题库/新功能已下载</b><small>刷新后生效；不刷新也可以继续用当前页面。离线单文件请重新复制最新 HTML。</small></div><button class="btn primary small" type="button" data-action="sw-reload">立即更新</button></div></section>';
+  }
+  function showSwUpdateBar() {
+    if (document.getElementById('sw-update-bar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'sw-update-bar';
+    bar.className = 'sw-update-bar';
+    bar.setAttribute('role', 'status');
+    bar.innerHTML = '<span>发现新版本，刷新即可用上最新题库</span><button class="btn primary small" type="button" id="sw-update-bar-btn">立即更新</button>';
+    document.body.appendChild(bar);
+    const b = document.getElementById('sw-update-bar-btn');
+    if (b) b.addEventListener('click', doSwReload);
+  }
+  function refreshSwUpdateUi() {
+    if (!swUpdateReady) return;
+    if (parseRoute().name === 'home') { if (!document.getElementById('sw-update-card')) render(true); }
+    else showSwUpdateBar();
+  }
+  function doSwReload() {
+    if (swReloading) return;
+    swReloading = true;
+    location.reload();
+  }
+
   /* ---------------- router / render ---------------- */
   function render(keepScroll) {
     const y = keepScroll ? window.scrollY : 0;
@@ -3846,9 +4161,10 @@ int main(void)
     let html = '', title = 'C Sprint';
     if (route.name === 'home') { html = viewHome(); title = 'C Sprint · C 语言期末 × 蓝桥杯'; }
     else if (route.name === 'bank') {
-      const bk = ['new', 'orig', 'sys', 'alg', 'lab'].includes(route.tab) ? route.tab : 'new';
+      const bk = ['new', 'orig', 'alg', 'lab'].includes(route.tab) ? route.tab : 'new';
+      if (bk === 'orig' && route.legacySys) { filters.orig.source = 'sys'; filters.orig.dedup = false; }
       html = viewBank(bk);
-      title = (bk === 'orig' ? '原卷 30 题' : (bk === 'sys' ? '系统卷 39 题' : (bk === 'alg' ? '算法题库' : (bk === 'lab' ? '基础综合' : '新题库')))) + ' · C Sprint';
+      title = (bk === 'orig' ? '原卷 69 题（期末 30 + 系统卷 39）' : (bk === 'alg' ? '算法题库' : (bk === 'lab' ? '基础综合' : '新题库'))) + ' · C Sprint';
     }
     else if (route.name === 'q') {
       html = viewQuestion(route.id);
@@ -3875,6 +4191,8 @@ int main(void)
     else if (route.name === 'must') { html = viewMust(); title = '准入必做清单 · C Sprint'; }
     else if (route.name === 'paper') { html = viewPaper(); title = '组卷模拟 · C Sprint'; }
     else if (route.name === 'cram') { html = viewCram(); title = '一天极速备考 · C Sprint'; }
+    else if (route.name === 'weak') { html = viewWeak(); title = '薄弱章节 · 一键补弱 · C Sprint'; }
+    else if (route.name === 'cards') { html = viewFlash(); title = '考前速记闪卡 · C Sprint'; }
     else { html = notFoundView('页面不存在', ''); title = '页面不存在 · C Sprint'; }
 
     app.innerHTML = html;
@@ -3885,6 +4203,17 @@ int main(void)
     if (route.name === 'paper') startPaperTimer(); else stopPaperTimer();
     if (route.name === 'cram') startCramTimer(); else stopCramTimer();
     document.title = title;
+    if (route.name === 'q' && ui.ask.pending && ui.ask.pending.id === route.id) {
+      const pa = ui.ask.pending; ui.ask.pending = null;
+      const pq = QMAP.get(route.id);
+      if (pq && qResult(pq.id) === 'wrong') {
+        setTimeout(function () {
+          submitLocalAsk(pa.key || 'mistake');
+          const ap = document.getElementById('ask-panel');
+          if (ap && ap.scrollIntoView) ap.scrollIntoView({ block: 'start' });
+        }, 70);
+      }
+    }
     if (keepScroll) {
       requestAnimationFrame(function () { window.scrollTo(0, y); });
     } else {
@@ -3894,6 +4223,8 @@ int main(void)
 
   window.addEventListener('hashchange', function () {
     if (firstRender) { firstRender = false; } else { navCount++; }
+    const _r0 = parseRoute();
+    if (_r0.name === 'bank' && _r0.tab === 'orig' && !_r0.legacySys) { filters.orig.source = 'all'; filters.orig.dedup = false; }
     render();
     try { app.focus({ preventScroll: true }); } catch (e) {}
   });
@@ -3904,10 +4235,32 @@ int main(void)
   firstRender = false;
   try { app.focus({ preventScroll: true }); } catch (e) {}
 
-  // PWA：只在 http/https 且非离线单文件时注册
+  // PWA：只在 http/https 且非离线单文件时注册；发现新版本时首页顶部提示/其他页底部条提示
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.__OFFLINE_SINGLE__) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js').catch(function () {});
+      swHadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (reg) {
+        swReg = reg;
+        if (reg.waiting) { swUpdateReady = true; refreshSwUpdateUi(); }
+        reg.addEventListener('updatefound', function () {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', function () {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              swUpdateReady = true; refreshSwUpdateUi();
+            }
+          });
+        });
+        setTimeout(function () { try { reg.update(); } catch (e) {} }, 4000);
+        document.addEventListener('visibilitychange', function () {
+          if (!document.hidden && swReg) { try { swReg.update(); } catch (e) {} }
+        });
+        window.addEventListener('online', function () { if (swReg) { try { swReg.update(); } catch (e) {} } });
+      }).catch(function () {});
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!swHadController) { swHadController = true; return; }
+        swUpdateReady = true; refreshSwUpdateUi();
+      });
     });
   }
 })();
