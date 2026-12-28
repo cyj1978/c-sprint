@@ -16,6 +16,12 @@
   }
 
   const NEW_QS = DATA.newQuestions || [];
+  const NEW_CORE = NEW_QS.filter(q => q.chapter !== 9);
+  const EXTRA_QS = NEW_QS.filter(q => q.chapter === 9);
+  const EXTRA_MODULES = [
+    { id: 'L1', name: 'L1 枚举 / 模拟' }, { id: 'L2', name: 'L2 前缀和' }, { id: 'L3', name: 'L3 二分' },
+    { id: 'L4', name: 'L4 搜索' }, { id: 'L5', name: 'L5 简单 DP' }
+  ];
   const ORIG_QS = DATA.origQuestions || [];
   const ALG_QS = DATA.algQuestions || [];
   const ALG_MODULES = DATA.algModules || [];
@@ -132,6 +138,7 @@
 
   const filters = {
     new: { chapter: 'all', style: 'all', status: 'all', q: '' },
+    extra: { module: 'all', style: 'all', status: 'all', q: '' },
     orig: { chapter: 'all', style: 'all', status: 'all', q: '', source: 'all', dedup: false },
     sys: { chapter: 'all', style: 'all', status: 'all', q: '', source: 'all', dedup: false },
     alg: { module: 'all', style: 'all', status: 'all', q: '' },
@@ -208,7 +215,7 @@
     if (!parts.length) return { name: 'home' };
     if (parts[0] === 'bank') {
       if (parts[1] === 'sys') return { name: 'bank', tab: 'orig', legacySys: true };
-      return { name: 'bank', tab: ['new', 'orig', 'alg', 'lab'].includes(parts[1]) ? parts[1] : 'new' };
+      return { name: 'bank', tab: ['new', 'orig', 'extra', 'alg', 'lab'].includes(parts[1]) ? parts[1] : 'new' };
     }
     if (parts[0] === 'q') return { name: 'q', id: parts.slice(1).join('/') };
     if (parts[0] === 'topics') return { name: 'topics' };
@@ -298,7 +305,7 @@
     return out;
   }
   function nextQuestion(q) {
-    const list = (q.bank === 'orig' || q.bank === 'sys') ? ORIG_ALL : (q.bank === 'alg' ? ALG_QS : (q.bank === 'lab' ? LAB_QS : NEW_QS));
+    const list = (q.bank === 'orig' || q.bank === 'sys') ? ORIG_ALL : (q.bank === 'alg' ? ALG_QS : (q.bank === 'lab' ? LAB_QS : (q.chapter === 9 ? EXTRA_QS : NEW_CORE)));
     const i = list.findIndex(x => x.id === q.id);
     if (i < 0 || !list.length) return null;
     return list[(i + 1) % list.length];
@@ -588,7 +595,7 @@
         '<p class="hero-lead">期末 1～8.2 章打底，蓝桥杯 C/C++ 赛道进阶，实验室工程功底收尾。一套能刷、能读、能查、能离线带走的 C 语言手册。</p>' +
         '<div class="hero-actions">' + heroCta + '</div>' +
         '<div class="hero-metrics">' +
-          '<div><b>' + meta.stats.totalQuestions + '</b><span>道题 · 新题 ' + meta.stats.newTotal + ' + 原卷 ' + meta.stats.orig + ' + 系统卷 ' + (meta.stats.sys || 0) + ' + 算法 ' + meta.stats.alg + ' + 基础 ' + meta.stats.lab + '</span></div>' +
+          '<div><b>' + meta.stats.totalQuestions + '</b><span>道题 · 新题 ' + NEW_CORE.length + ' + 蓝桥 ' + EXTRA_QS.length + ' + 原卷 ' + ORIG_ALL.length + ' + 算法 ' + meta.stats.alg + ' + 基础 ' + meta.stats.lab + '</span></div>' +
           '<div><b>' + meta.stats.topics + '</b><span>张考点精讲卡</span></div>' +
           '<div><b>' + meta.stats.notes + '</b><span>份系统复习资料</span></div>' +
         '</div>' +
@@ -632,7 +639,8 @@
         '<div class="section-head"><h2>快捷入口</h2><span>按当前任务直接进</span></div>' +
         '<div class="quick-grid">' +
           '<a class="quick-card" href="#/bank/orig"><span class="q-ico">' + I.play + '</span><b>原卷 69 题 · 期末 30 + 系统卷 39</b><span>逐题解析 · 系统卷已核验 · 重复题互链/一键去重 · 按来源筛选</span></a>' +
-          '<a class="quick-card" href="#/bank/new"><span class="q-ico">' + I.bolt + '</span><b>新题库 104 题</b><span>94 道同考点变式 + 10 道蓝桥进阶</span></a>' +
+          '<a class="quick-card" href="#/bank/new"><span class="q-ico">' + I.bolt + '</span><b>新题库 94 题 · 期末核心</b><span>47 个考点组 × 2 种考法：同考点不同题目/不同题型</span></a>' +
+          '<a class="quick-card" href="#/bank/extra"><span class="q-ico">' + I.topics + '</span><b>蓝桥进阶 10 题 · 独立题库</b><span>5 组 × 2：枚举/模拟、前缀和、二分、搜索、简单 DP（选做）</span></a>' +
           '<a class="quick-card" href="#/topics"><span class="q-ico">' + I.topics + '</span><b>精讲卡 50 张</b><span>一句话理解 · 代码 · 易错 · 考法</span></a>' +
           '<a class="quick-card" href="#/notes"><span class="q-ico">' + I.lab + '</span><b>详细讲义 ' + NOTES.length + ' 份</b><span>第 1～8 章 + 蓝桥 + 标准库 + 嵌入式 + 拓展</span></a>' +
           '<a class="quick-card paper-entry" href="#/paper"><span class="q-ico">' + I.play + '</span><b>组卷模拟 · 期末标准仿真卷</b><span>15 单选 + 10 填空 + 5 程序分析 + 4 程序设计 = 100 分 / 120 分钟；也可自由组客观题卷</span></a>' +
@@ -655,12 +663,14 @@
   }
 
   /* ---------------- Bank ---------------- */
-  function bankQuestions(tab) { return tab === 'orig' ? ORIG_ALL : (tab === 'sys' ? SYS_QS : (tab === 'alg' ? ALG_QS : (tab === 'lab' ? LAB_QS : NEW_QS))); }
+  function bankQuestions(tab) { return tab === 'new' ? NEW_CORE : (tab === 'extra' ? EXTRA_QS : (tab === 'orig' ? ORIG_ALL : (tab === 'sys' ? SYS_QS : (tab === 'alg' ? ALG_QS : LAB_QS)))); }
   function filterQuestions(tab) {
     const f = filters[tab];
     return bankQuestions(tab).filter(q => {
       if (tab === 'alg' || tab === 'lab') {
         if (f.module !== 'all' && q.module !== f.module) return false;
+      } else if (tab === 'extra') {
+        if (f.module !== 'all' && q.group !== f.module) return false;
       } else if (f.chapter !== 'all' && String(q.chapter) !== f.chapter) return false;
       if (tab === 'orig') {
         if (f.source === 'orig' && q.bank !== 'orig') return false;
@@ -721,13 +731,14 @@
     '</article>';
   }
   function viewBank(tab) {
-    if (!['new', 'orig', 'sys', 'alg', 'lab'].includes(tab)) tab = 'new';
+    if (!['new', 'orig', 'extra', 'alg', 'lab'].includes(tab)) tab = 'new';
     const isAlg = tab === 'alg';
     const isLab = tab === 'lab';
     const isOrig = tab === 'orig';
+    const isExtra = tab === 'extra';
     const isSys = tab === 'sys';
-    const isMod = isAlg || isLab;
-    const mods = isAlg ? ALG_MODULES : LAB_MODULES;
+    const isMod = isAlg || isLab || isExtra;
+    const mods = isExtra ? EXTRA_MODULES : (isAlg ? ALG_MODULES : LAB_MODULES);
     const list = bankQuestions(tab);
     const f = filters[tab];
     const shown = filterQuestions(tab);
@@ -781,6 +792,9 @@
     const labNote = isLab
       ? '<section class="ext-links"><div><b>基础综合 · 以题带学（原创变式）</b><p>按翁恺/PTA/CS50 等公开基础题型重新命题：输入输出 → 分支 → 循环 → 函数递归 → 指针 → 数组/字符串 → 结构体/矩阵 → Debug 找错。不复制外部题面；每道题先独立写，再看参考代码自评，配合《基础衔接路线》使用。</p></div></section>'
       : '';
+    const extraNote = isExtra
+      ? '<section class="ext-links"><div><b>蓝桥进阶 · 选做拓展（' + EXTRA_QS.length + ' 题）</b><p>5 个竞赛考点组 × 2 种考法：枚举/模拟（L1）、前缀和（L2）、二分（L3）、搜索（L4）、简单 DP（L5）；每题含思路与易错点。已从新题库拆出为独立题库，不混入期末核心；零基础先保证第 1～8.2 章，学有余力再练。</p></div></section>'
+      : '';
 
     const cards = shown.length
       ? shown.map(questionCard).join('')
@@ -792,16 +806,20 @@
         ? '基础综合（以题带学）：' + LAB_QS.length + ' 道原创变式，覆盖 ' + LAB_MODULES.length + ' 个模块；按翁恺/PTA/CS50 等公开基础题型重新命题，从输入输出、分支、循环、函数递归、指针，到数组/字符串、结构体、矩阵与 Debug 找错。不复制外部题面。'
         : (isOrig
           ? '原卷 69 题 = 期末原卷 30 题 + 考试系统卷 39 题（卷一 16 + 卷二 23，逐题核验）。期末卷保留原题号与特殊标记；系统卷补写“核验结论 + 详细解析 + 易错点”。经重复检查：系统卷有 ' + origDupCount() + ' 题与期末原卷/本卷同题（已互链），原卷 Q9/Q23 同代码按原卷保留；可用来源筛选或「只看不重复（' + (ORIG_ALL.length - origDupCount()) + ' 题）」快速去重。'
-          : '新题库按 47 个考点组组织，每组两题考法不同；蓝桥进阶 10 题只作选做拓展。原卷 69 题（期末 30 + 系统卷 39）见「原卷」段。'));
-    const progressLabel = tab === 'new' ? '新题库进度' : (tab === 'orig' ? '原卷进度（期末 30 + 系统卷 39）' : (isAlg ? '算法题库进度' : '基础综合进度'));
-    const suffix = tab === 'new' ? '（核心 94 + 蓝桥进阶 10）' : (tab === 'orig' ? '（原卷 30 + 系统卷 39）' : (isAlg ? '（原创仿真题 · 非往年原题）' : '（基础原创变式 · 以题带学）'));
+          : (isExtra
+            ? '蓝桥进阶 10 题：5 个竞赛考点组 × 2 种考法（枚举/模拟、前缀和、二分、搜索、简单 DP）；只作蓝桥杯选做拓展，不混入期末核心 94 题。'
+            : '新题库核心 94 题：47 个考点组 × 2 种考法（每个考点 a、b 两题题型/问法不同，均为原创变式）；蓝桥进阶 10 题已拆出为独立「蓝桥」题库；原卷 69 题（期末 30 + 系统卷 39）见「原卷」段。')));
+    const progressLabel = tab === 'new' ? '新题库核心进度' : (tab === 'orig' ? '原卷进度（期末 30 + 系统卷 39）' : (isExtra ? '蓝桥进阶进度' : (isAlg ? '算法题库进度' : '基础综合进度')));
+    const suffix = tab === 'new' ? '（期末核心 94）' : (tab === 'orig' ? '（原卷 30 + 系统卷 39）' : (isExtra ? '（5 组 × 2 · 选做）' : (isAlg ? '（原创仿真题 · 非往年原题）' : '（基础原创变式 · 以题带学）')));
     const foot = isAlg
       ? '算法题建议：先独立写代码或口述思路，再看参考代码自评；参考代码可复制到「代码演练场」用 Clang 真编译运行。错题自动进入错题本；真题请走外部平台。'
       : (isLab
         ? '基础综合题建议：先独立写代码再看参考代码自评；卡住时只回《基础衔接路线》/精讲卡查对应规则，不要重看长课。参考代码可复制到代码演练场或本机 Dev-C++/VS 编译运行。'
         : (isOrig
           ? '原卷说明：系统卷由用户 2026-12-28 上传的考试系统截图转录，解析开头有「核验结论」；重复题已标“同题”并链接到现有题；已知瑕疵（卷二 Q15 参考答案重复“函数”、卷二 Q22 缺代码、卷二 Q3 D 项 x++=i 非左值）均在解析说明。做错自动进入错题本；每道题做完后可跳「同考点另一考法」。'
-          : '提示：做错自动进入错题本；每道题做完后都能跳转到「同考点另一考法」，两题都过才算真正掌握。'));
+          : (isExtra
+            ? '蓝桥进阶为选做拓展：每组两题（a 单选/概念，b 读程序/程序填空），要能独立推出结果；系统学算法可继续去「算法」段（30 道原创仿真题，10 模块 × 3 题）。'
+            : '提示：做错自动进入错题本；每道题做完后都能跳转到「同考点另一考法」，两题都过才算真正掌握。')));
 
     const srcCounts = { all: list.length, orig: ORIG_QS.length, s1: SYS_QS.filter(q => q.paper === 1).length, s2: SYS_QS.filter(q => q.paper === 2).length };
     const sourceHtml = isOrig
@@ -814,8 +832,9 @@
     return '<div class="view bank-shell">' +
       '<section class="page-head"><p class="eyebrow">题库</p><h1>练会，而不是看懂</h1><p class="lead">' + esc(lead) + '</p></section>' +
       '<nav class="segmented" aria-label="题库切换">' +
-        '<a class="seg' + (tab === 'new' ? ' active' : '') + '" href="#/bank/new"><b>新题库</b><span>' + NEW_QS.length + ' 题</span></a>' +
+        '<a class="seg' + (tab === 'new' ? ' active' : '') + '" href="#/bank/new"><b>新题库</b><span>' + NEW_CORE.length + ' 题</span></a>' +
         '<a class="seg' + (tab === 'orig' ? ' active' : '') + '" href="#/bank/orig"><b>原卷</b><span>' + ORIG_ALL.length + ' 题</span></a>' +
+        '<a class="seg' + (tab === 'extra' ? ' active' : '') + '" href="#/bank/extra"><b>蓝桥</b><span>' + EXTRA_QS.length + ' 题</span></a>' +
         '<a class="seg' + (tab === 'alg' ? ' active' : '') + '" href="#/bank/alg"><b>算法</b><span>' + ALG_QS.length + ' 题</span></a>' +
         '<a class="seg' + (tab === 'lab' ? ' active' : '') + '" href="#/bank/lab"><b>基础</b><span>' + LAB_QS.length + ' 题</span></a>' +
       '</nav>' +
@@ -824,7 +843,7 @@
           '<div class="progress-num">' + pct + '<small>%</small></div></div>' +
         '<div class="bar' + (tab !== 'new' ? ' accent' : '') + '"><i style="width:' + pct + '%"></i></div>' +
       '</section>' +
-      origNote + sysNote + algNote + labNote +
+      origNote + sysNote + algNote + labNote + extraNote +
       '<section class="filter-panel" aria-label="筛选题目">' +
         '<div class="search-box" style="margin:0 0 9px">' + I.search + '<input id="bank-search" type="search" data-bank="' + tab + '" autocomplete="off" placeholder="搜题目、选项、解析、考点（如：指针、static、qsort）" value="' + esc(f.q || '') + '" aria-label="搜索题目"><button class="search-clear" id="bank-clear" type="button" data-action="clear-bank-search" data-bank="' + tab + '" aria-label="清空搜索"' + (f.q ? '' : ' hidden') + '>×</button></div>' +
         sourceHtml +
@@ -3606,7 +3625,7 @@ int main(void)
 
     const masters = [
       ['新题库 · 核心 94', doneOf(core), core.length, '#/bank/new'],
-      ['新题库 · 蓝桥进阶 10', doneOf(extra), extra.length, '#/bank/new'],
+      ['蓝桥进阶 · 独立题库 10', doneOf(extra), extra.length, '#/bank/extra'],
       ['原卷 ' + ORIG_ALL.length + ' 题（期末 30 + 系统卷 39）', doneOf(ORIG_ALL), ORIG_ALL.length, '#/bank/orig'],
       ['算法题库（原创仿真题）', doneOf(ALG_QS), ALG_QS.length, '#/bank/alg'],
       ['基础综合题库', doneOf(LAB_QS), LAB_QS.length, '#/bank/lab'],
@@ -4161,10 +4180,10 @@ int main(void)
     let html = '', title = 'C Sprint';
     if (route.name === 'home') { html = viewHome(); title = 'C Sprint · C 语言期末 × 蓝桥杯'; }
     else if (route.name === 'bank') {
-      const bk = ['new', 'orig', 'alg', 'lab'].includes(route.tab) ? route.tab : 'new';
+      const bk = ['new', 'orig', 'extra', 'alg', 'lab'].includes(route.tab) ? route.tab : 'new';
       if (bk === 'orig' && route.legacySys) { filters.orig.source = 'sys'; filters.orig.dedup = false; }
       html = viewBank(bk);
-      title = (bk === 'orig' ? '原卷 69 题（期末 30 + 系统卷 39）' : (bk === 'alg' ? '算法题库' : (bk === 'lab' ? '基础综合' : '新题库'))) + ' · C Sprint';
+      title = (bk === 'orig' ? '原卷 69 题（期末 30 + 系统卷 39）' : (bk === 'extra' ? '蓝桥进阶 10 题' : (bk === 'alg' ? '算法题库' : (bk === 'lab' ? '基础综合' : '新题库核心 94 题')))) + ' · C Sprint';
     }
     else if (route.name === 'q') {
       html = viewQuestion(route.id);
