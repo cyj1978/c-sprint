@@ -23,6 +23,7 @@ import markdown  # noqa: E402
 import alg_bank  # noqa: E402
 import alg_bank_b  # noqa: E402
 import exam_bank  # noqa: E402
+import ai_bank  # noqa: E402  AI 双验证准入新题（由 ai_web_bank_update 生成）
 import found_bank  # noqa: E402
 import lab_bank  # noqa: E402
 import bank_extra  # noqa: E402
@@ -365,10 +366,13 @@ def check_alg(qs, modules):
 
 def check_lab(qs, modules):
     mids = [m["id"] for m in modules]
-    assert len(mids) == len(set(mids)) == 12, mids
-    assert len(qs) == 43, len(qs)
+    base_mids = [m for m in mids if m != "ai"]
+    assert len(mids) == len(set(mids)), mids
+    assert len(base_mids) == 12, base_mids
+    base_qs = [q for q in qs if q.get("module") != "ai"]
+    assert len(base_qs) == 43, len(base_qs)
     ids = [q["id"] for q in qs]
-    assert len(ids) == len(set(ids)) == 43
+    assert len(ids) == len(set(ids)), "lab question ids not unique"
     by_m = defaultdict(list)
     for q in qs:
         assert q["module"] in mids, q["id"]
@@ -378,11 +382,15 @@ def check_lab(qs, modules):
             assert q.get(k), f"{q['id']} missing {k}"
         if q["module"] == "exam" and q["type"] == "choice":
             assert len(q.get("options") or []) in (2, 4) and 0 <= q["answer_index"] < len(q["options"]), q["id"]
+        elif q["module"] == "ai":
+            # AI 双验证新题统一为四选一单选
+            assert q["type"] == "choice", q["id"]
+            assert len(q.get("options") or []) == 4 and 0 <= q["answer_index"] < 4, q["id"]
         else:
             assert q["type"] == "self" and q.get("answer"), q["id"]
         assert q["style"] in ("编程", "改错", "读程序", "程序填空", "判断", "单选"), q["id"]
         assert 1 <= q["difficulty"] <= 3, q["id"]
-    assert [len(by_m[m]) for m in mids] == [3, 2, 3, 2, 2, 4, 2, 3, 2, 2, 2, 16], [len(by_m[m]) for m in mids]
+    assert [len(by_m[m]) for m in base_mids] == [3, 2, 3, 2, 2, 4, 2, 3, 2, 2, 2, 16], [len(by_m[m]) for m in base_mids]
 
 
 def han_count(s):
@@ -398,8 +406,8 @@ def main():
     orig_qs = [norm_question(q, "orig") for q in orig_raw]
     sys_qs = [norm_question(q, "sys") for q in sys_bank.QUESTIONS]
     alg_qs = [norm_question(q, "alg") for q in alg_bank.QUESTIONS + alg_bank_b.QUESTIONS_B]
-    lab_qs = [norm_question(q, "lab") for q in found_bank.FOUND_QUESTIONS + lab_bank.QUESTIONS + exam_bank.QUESTIONS]
-    lab_modules = found_bank.FOUND_MODULES + lab_bank.LAB_MODULES + [exam_bank.MODULE]
+    lab_qs = [norm_question(q, "lab") for q in found_bank.FOUND_QUESTIONS + lab_bank.QUESTIONS + exam_bank.QUESTIONS + ai_bank.AI_QUESTIONS]
+    lab_modules = found_bank.FOUND_MODULES + lab_bank.LAB_MODULES + [exam_bank.MODULE, ai_bank.AI_MODULE]
     topic_ids = {t["id"] for t in topics_src}
     check_questions(new_qs, orig_qs, topic_ids)
     existing_ids = {q["id"] for q in new_qs + orig_qs + alg_qs + lab_qs}

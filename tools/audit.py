@@ -35,7 +35,8 @@ def norm(s):
 # 1) 计数与 ID
 if len(allq) != len(qmap):
     err("题目 ID 重复")
-expect = {"new": 104, "orig": 30, "sys": 39, "alg": 30, "lab": 43}
+expect = {"new": 104, "orig": 30, "sys": 39, "alg": 30,
+          "lab": 43 + sum(1 for q in lab if q.get("module") == "ai")}
 got = {"new": len(new), "orig": len(orig), "sys": len(sysq), "alg": len(alg), "lab": len(lab)}
 for k in expect:
     if expect[k] != got[k]:
@@ -103,7 +104,7 @@ for q in allq:
             seen[key] = q["id"]
 
 # 4) 模块覆盖
-for name, qs, nmod in (("alg", alg, 10), ("lab", lab, 12)):
+for name, qs, nmod in (("alg", alg, 10), ("lab", lab, 12 + (1 if any(q.get("module") == "ai" for q in lab) else 0))):
     mc = Counter(q.get("module") for q in qs)
     if len(mc) != nmod:
         err(f"{name} 模块数 {len(mc)} != {nmod}")
